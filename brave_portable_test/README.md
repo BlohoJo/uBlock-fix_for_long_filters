@@ -1,0 +1,1 @@
+This is a portable build of the latest release version of Brave, with the test biditrie build from ChatGPT 6.3 Astra Pro already installed. The >200,000 URLhaus filter has been imported from an alternate non-badlisted source (it's just on a temp repo that I made) so that it's ready to test.
