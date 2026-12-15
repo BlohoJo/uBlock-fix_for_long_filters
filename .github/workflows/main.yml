@@ -1,49 +1,110 @@
 name: uBO release
 
 on:
+  workflow_dispatch:
   create:
-    branches: master
 
 permissions:
   contents: read
 
 jobs:
   build:
+    name: Build Firefox and Chromium packages
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+    runs-on: ubuntu-latest
     permissions:
-      contents: write # for creating release
-    name: Build packages
-    runs-on: ubuntu-slim
-    if: startsWith(github.ref, 'refs/tags/')
+      contents: write
     steps:
-      - name: Clone repository
+      # Manual runs always build the fix, even when launched from master.
+      - name: Check out the release source
         uses: actions/checkout@v6
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'refs/heads/fix/biditrie-4250' || github.sha }}
           persist-credentials: false
-      - name: Clone uAssets
-        run: |
-          tools/pull-assets.sh
-      - name: Get release information
-        run: |
-          echo "VERSION=${GITHUB_REF/refs\/tags\//}" >> $GITHUB_ENV
-      - name: Build MV2 packages
-        run: |
-          tools/make-chromium.sh ${{ env.VERSION }}
-          tools/make-firefox.sh ${{ env.VERSION }}
-      - name: Assemble release notes
-        run: |
-          > release.body.txt
-          grep -m1 -B10000 -- "----------" CHANGELOG.md >> release.body.txt
-          sed -e 's/%version%/${{ env.VERSION }}/g' .github/workflows/RELEASE.HEAD.md >> release.body.txt
-      - name: Create GitHub release
-        id: create_release
+
+      - name: Set up Node.js for the regression suite
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Test the bidi-trie fix
+        if: github.event_name == 'workflow_dispatch'
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UBO_4250_STRESS: '1'
+        run: node --test tests/biditrie.test.mjs tests/issue-4250.test.mjs tests/long-pattern.test.mjs
+
+      - name: Prepare release metadata
+        shell: bash
         run: |
-          gh release create ${{ env.VERSION }} \
-            --title "${{ env.VERSION }}" \
-            --prerelease \
-            --draft \
-            --notes-file release.body.txt
-          gh release upload ${{ env.VERSION }} \
-            dist/build/uBlock0_${{ env.VERSION }}.chromium.zip \
-            dist/build/uBlock0_${{ env.VERSION }}.firefox.xpi
+          sha=$(git rev-parse HEAD)
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            tag="biditrie-4250-${sha:0:12}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            # Keep the unsigned test add-on separate from the official Firefox install.
+            for browser in firefox chromium; do
+              manifest="platform/$browser/manifest.json"
+              jq '.name = "uBlock Origin - unofficial #4250 test" |
+                  .browser_action.default_title = .name |
+                  if .browser_specific_settings.gecko then
+                    .browser_specific_settings.gecko.id = "ubo-4250-test@tests.invalid"
+                  else . end' "$manifest" > "$manifest.tmp"
+              mv "$manifest.tmp" "$manifest"
+            done
+            echo 'Unofficial test build of fix/biditrie-4250. The regression tests passed.' > release.body.txt
+          else
+            tag="$GITHUB_REF_NAME"
+            sed '/^----------/q' CHANGELOG.md > release.body.txt
+          fi
+          {
+            echo
+            echo "Source commit: $sha"
+            echo "Extension version: $(cat dist/version)"
+            echo
+            echo 'Firefox: load the unsigned XPI as a temporary add-on in about:debugging.'
+            echo 'Chromium: extract the ZIP and load the uBlock0.chromium directory in a browser supporting Manifest V2.'
+          } >> release.body.txt
+          echo "SOURCE_SHA=$sha" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+          echo "VERSION=${tag//\//-}" >> "$GITHUB_ENV"
+
+      - name: Fetch uAssets
+        run: tools/pull-assets.sh
+
+      - name: Build and check MV2 packages
+        shell: bash
+        run: |
+          tools/make-chromium.sh "$VERSION"
+          tools/make-firefox.sh "$VERSION"
+          cd dist/build
+          chromium="uBlock0_$VERSION.chromium.zip"
+          firefox="uBlock0_$VERSION.firefox.xpi"
+          unzip -tq "$chromium"
+          unzip -tq "$firefox"
+          sha256sum "$chromium" "$firefox" > SHA256SUMS.txt
+
+      - name: Save test packages on the workflow run
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: uBO-${{ env.VERSION }}
+          if-no-files-found: error
+          path: |
+            dist/build/uBlock0_*.chromium.zip
+            dist/build/uBlock0_*.firefox.xpi
+            dist/build/SHA256SUMS.txt
+
+      - name: Create a draft prerelease in this fork
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$SOURCE_SHA" \
+            --title "uBlock Origin $RELEASE_TAG" \
+            --prerelease --draft \
+            --notes-file release.body.txt \
+            "dist/build/uBlock0_$VERSION.chromium.zip" \
+            "dist/build/uBlock0_$VERSION.firefox.xpi" \
+            dist/build/SHA256SUMS.txt
