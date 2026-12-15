@@ -28,6 +28,9 @@
 (memory (import "imports" "memory") 1)
 (func $extraHandler (import "imports" "extraHandler") (param i32 i32 i32) (result i32))
 
+;; Must match VERSION in biditrie.js.
+(global (export "version") i32 (i32.const 3))
+
 ;; Trie container
 ;;
 ;; Memory layout, byte offset:
@@ -43,6 +46,13 @@
 ;; const RESULT_IU_SLOT = HAYSTACK_SIZE_SLOT + 7;      //  2055 / 8220
 ;; const TRIE0_START    = HAYSTACK_SIZE_SLOT + 8 << 2; //         8224
 ;;
+;; Each cell contains four uint32 values. A zero length identifies a
+;; boundary cell so both offsets and extra indexes use the full word.
+;;
+;; Byte offset       0              4              8               12
+;; Normal cell       CELL_AND       CELL_OR        SEGMENT_OFFSET  SEGMENT_LENGTH
+;; Boundary cell     BCELL_NEXT_AND BCELL_ALT_AND  BCELL_EXTRA     0
+;;
 
 ;;
 ;; Public functions
@@ -54,7 +64,7 @@
 ;; Test whether the trie at icell matches the haystack content at position ai.
 ;;
 (func (export "matches")
-    (param $icell i32)          ;; start offset in haystack
+    (param $icell i32)          ;; root cell index
     (param $ai i32)             ;; offset in haystack
     (result i32)                ;; result: 0 = no match, 1 = match
     (local $char0 i32)
@@ -97,13 +107,9 @@
         ;; // find matching segment
         ;; for (;;) {
         block $nextSegment loop $findSegment
-            ;; y = buf32[icell+SEGMENT_INFO];
+            ;; bl = char0 + buf32[icell+SEGMENT_OFFSET];
             local.get $icell
             i32.load offset=8 align=4
-            local.tee $y
-            ;; bl = char0 + (y & 0x00FFFFFF);
-            i32.const 0x00FFFFFF
-            i32.and
             local.get $char0
             i32.add
             local.tee $bl
@@ -112,14 +118,13 @@
             local.get $x
             i32.eq
             if
-                ;; y = (y >>> 24) - 1;
-                local.get $y
-                i32.const 24
-                i32.shr_u
+                ;; y = buf32[icell+SEGMENT_LENGTH] - 1;
+                local.get $icell
+                i32.load offset=12 align=4
                 i32.const 1
                 i32.sub
                 local.tee $y
-                ;; if ( n !== 0 ) {
+                ;; if ( y !== 0 ) {
                 if
                     ;; x = al + y;
                     local.get $y
@@ -176,17 +181,17 @@
         i32.const 2
         i32.shl
         local.tee $icell
-        ;; const x = buf32[icell+BCELL_EXTRA];
-        i32.load offset=8 align=4
-        local.tee $x
-        ;; if ( x <= BCELL_EXTRA_MAX ) {
-        i32.const 0x00FFFFFF
-        i32.le_u
+        ;; if ( buf32[icell+SEGMENT_LENGTH] === 0 ) {
+        i32.load offset=12 align=4
+        i32.eqz
         if
+            ;; x = buf32[icell+BCELL_EXTRA];
+            local.get $icell
+            i32.load offset=8 align=4
+            local.tee $x
             ;; if ( x !== 0 && this.matchesExtra(ai, al, x) !== 0 ) {
             ;;     return 1;
             ;; }
-            local.get $x
             if
                 local.get $ai
                 local.get $al
@@ -241,7 +246,7 @@
 ;; Test whether the trie at icell matches the haystack content at position ai.
 ;;
 (func $matchesLeft
-    (param $icell i32)          ;; start offset in haystack
+    (param $icell i32)          ;; left trie root byte offset
     (param $ar i32)             ;; offset of where to start in haystack
     (param $r i32)              ;; right bound of match so far
     (result i32)                ;; result: 0 = no match, 1 = match
@@ -275,20 +280,15 @@
         ;; // find matching segment
         ;; for (;;) {
         block $nextSegment loop $findSegment
-            ;; y = buf32[icell+SEGMENT_INFO];
+            ;; br = char0 + buf32[icell+SEGMENT_OFFSET];
             local.get $icell
             i32.load offset=8 align=4
-            local.tee $y
-            ;; br = char0 + (y & 0x00FFFFFF);
-            i32.const 0x00FFFFFF
-            i32.and
             local.get $char0
             i32.add
             local.tee $br
-            ;; y = (y >>> 24) - 1;
-            local.get $y
-            i32.const 24
-            i32.shr_u
+            ;; y = buf32[icell+SEGMENT_LENGTH] - 1;
+            local.get $icell
+            i32.load offset=12 align=4
             i32.const 1
             i32.sub
             local.tee $y
@@ -358,17 +358,17 @@
         i32.const 2
         i32.shl
         local.tee $icell
-        ;; const x = buf32[icell+BCELL_EXTRA];
-        i32.load offset=8 align=4
-        local.tee $x
-        ;; if ( x <= BCELL_EXTRA_MAX ) {
-        i32.const 0x00FFFFFF
-        i32.le_u
+        ;; if ( buf32[icell+SEGMENT_LENGTH] === 0 ) {
+        i32.load offset=12 align=4
+        i32.eqz
         if
+            ;; x = buf32[icell+BCELL_EXTRA];
+            local.get $icell
+            i32.load offset=8 align=4
+            local.tee $x
             ;; if ( x !== 0 && this.matchesExtra(ar, r, x) !== 0 ) {
             ;;     return 1;
             ;; }
-            local.get $x
             if
                 local.get $ar
                 local.get $r
