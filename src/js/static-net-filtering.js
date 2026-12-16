@@ -3331,9 +3331,9 @@ registerFilterClass(FilterMessage);
 class FilterPatternPlainLong {
     static match(idata) {
         const needle = $patterns[$filterData[idata+2]];
-        if ( $requestURLRaw.includes(needle) === false ) { return false; }
+        if ( $requestURL.includes(needle) === false ) { return false; }
         const pattern = this.getPattern(idata);
-        const left = $requestURLRaw.indexOf(pattern);
+        const left = $requestURL.indexOf(pattern);
         if ( left === -1 ) { return false; }
         $patternMatchLeft = left;
         $patternMatchRight = left + pattern.length;
@@ -4554,7 +4554,7 @@ const MESSAGE_BIT      = 0b0_1000_0000_0000;
 export class StaticNetFilteringEngine {
     constructor() {
         this.compilerVersion = '10';
-        this.selfieVersion = '10';
+        this.selfieVersion = '11';
         this.MAX_TOKEN_LENGTH = MAX_TOKEN_LENGTH;
         this.optimizeTaskId = undefined;
         // As long as CategoryCount is reasonably low, we will use an array to

@@ -40,7 +40,9 @@
   (aka CELL)      +--------------+      Goto "And"
                   | Or           |  Else
                   +--------------+      Goto "Or"
-                  | Segment info |
+                  | Char offset  |
+                  +--------------+
+                  | Length > 0   |
                   +--------------+
 
                   +--------------+
@@ -48,8 +50,15 @@
   (aka BCELL)     +--------------+  can be 0 in last-segment condition.
                   | Left And     |
                   +--------------+
+                  | Extra index  |
+                  +--------------+
                   | 0            |
                   +--------------+
+
+  The segment length distinguishes a segment from a boundary. An offset is
+  relative to char0 in bytes. An extra is a filter-data word index or the
+  sentinel 0 or 1. Neither field shares bits with the length. Keep in sync
+  with wasm/biditrie.wat.
 
   Given following filters and assuming token is "ad" for all of them:
 
@@ -58,7 +67,7 @@
     /images_ad.
     _images/ad.
 
-  We get the following internal representation:
+  Logical trie (offset and length shown together as the segment text):
 
   +-----------+     +-----------+     +---+
   |           |---->|           |---->| 0 |
@@ -96,7 +105,7 @@
 
 */
 
-const VERSION = 2;
+const VERSION = 3;
 const PAGE_SIZE = 65536*2;
 const HAYSTACK_START = 0;
 const HAYSTACK_U8_SIZE = 8192;
@@ -113,19 +122,25 @@ const RESULT_IU_SLOT  = HAYSTACK_SIZE_SLOT + 7; //  2055 / 8220
 const TRIE0_U32_START = HAYSTACK_SIZE_SLOT + 8; //  2056 /
 const TRIE0_U8_START  = TRIE0_U32_START << 2;   //       / 8224
 
-const CELL_BYTE_LENGTH = 12;
+const CELL_BYTE_LENGTH = 16;
 const MIN_FREE_CELL_BYTE_LENGTH = CELL_BYTE_LENGTH * 8;
 
 const CELL_AND = 0;
 const CELL_OR = 1;
-const SEGMENT_INFO = 2;
+const SEGMENT_OFFSET = 2;
+const SEGMENT_LENGTH = 3;
 const BCELL_NEXT_AND = 0;
 const BCELL_ALT_AND = 1;
 const BCELL_EXTRA = 2;
-const BCELL_EXTRA_MAX = 0x00FFFFFF;
 
-const toSegmentInfo = (aL, l, r) => ((r - l) << 24) | (aL + l);
-const roundToPageSize = v => (v + PAGE_SIZE-1) & ~(PAGE_SIZE-1);
+const roundToPageSize = v => {
+    // Filter data stores string offsets in an Int32Array. Reject oversized
+    // buffers before page rounding or writing a wrapped offset.
+    if ( v > 0x80000000 ) {
+        throw new RangeError('BidiTrieContainer buffer exceeds 2 GiB');
+    }
+    return Math.ceil(v / PAGE_SIZE) * PAGE_SIZE;
+};
 const getChecksumAsync = async buf32 => {
     const hashbuf = await self.crypto.subtle.digest('SHA-1', buf32);
     const uint32s = new Uint32Array(hashbuf);
@@ -185,12 +200,7 @@ export class BidiTrieContainer {
         if ( (this.buf32[CHAR0_SLOT] - this.buf32[TRIE1_SLOT]) < CELL_BYTE_LENGTH ) {
             this.growBuf(CELL_BYTE_LENGTH, 0);
         }
-        const iroot = this.buf32[TRIE1_SLOT] >>> 2;
-        this.buf32[TRIE1_SLOT] += CELL_BYTE_LENGTH;
-        this.buf32[iroot+CELL_OR] = 0;
-        this.buf32[iroot+CELL_AND] = 0;
-        this.buf32[iroot+SEGMENT_INFO] = 0;
-        return iroot;
+        return this.allocateCell();
     }
 
     matches(icell, ai) {
@@ -204,10 +214,9 @@ export class BidiTrieContainer {
             al += 1;
             // find matching segment
             for (;;) {
-                y = buf32[icell+SEGMENT_INFO];
-                let bl = char0 + (y & 0x00FFFFFF);
+                let bl = char0 + buf32[icell+SEGMENT_OFFSET];
                 if ( buf8[bl] === x ) {
-                    y = (y >>> 24) - 1;
+                    y = buf32[icell+SEGMENT_LENGTH] - 1;
                     if ( y !== 0 ) {
                         x = al + y;
                         if ( x > aR ) { return 0; }
@@ -225,8 +234,8 @@ export class BidiTrieContainer {
             }
             // next segment
             icell = buf32[icell+CELL_AND];
-            x = buf32[icell+BCELL_EXTRA];
-            if ( x <= BCELL_EXTRA_MAX ) {
+            if ( buf32[icell+SEGMENT_LENGTH] === 0 ) {
+                x = buf32[icell+BCELL_EXTRA];
                 if ( x !== 0 && this.matchesExtra(ai, al, x) !== 0 ) {
                     return 1;
                 }
@@ -253,9 +262,8 @@ export class BidiTrieContainer {
             x = buf8[ar];
             // find first segment with a first-character match
             for (;;) {
-                y = buf32[icell+SEGMENT_INFO];
-                let br = char0 + (y & 0x00FFFFFF);
-                y = (y >>> 24) - 1;
+                let br = char0 + buf32[icell+SEGMENT_OFFSET];
+                y = buf32[icell+SEGMENT_LENGTH] - 1;
                 br += y;
                 if ( buf8[br] === x ) { // all characters in segment must match
                     if ( y !== 0 ) {
@@ -274,8 +282,8 @@ export class BidiTrieContainer {
             }
             // next segment
             icell = buf32[icell+CELL_AND];
-            x = buf32[icell+BCELL_EXTRA];
-            if ( x <= BCELL_EXTRA_MAX ) {
+            if ( buf32[icell+SEGMENT_LENGTH] === 0 ) {
+                x = buf32[icell+BCELL_EXTRA];
                 if ( x !== 0 && this.matchesExtra(ar, r, x) !== 0 ) {
                     return 1;
                 }
@@ -320,8 +328,9 @@ export class BidiTrieContainer {
         let icell = iroot;
         let aL = char0 + aL0;
         // special case: first node in trie
-        if ( buf32[icell+SEGMENT_INFO] === 0 ) {
-            buf32[icell+SEGMENT_INFO] = toSegmentInfo(aL0, pivot, aR);
+        if ( buf32[icell+SEGMENT_LENGTH] === 0 ) {
+            buf32[icell+SEGMENT_OFFSET] = aL0 + pivot;
+            buf32[icell+SEGMENT_LENGTH] = aR - pivot;
             return this.addLeft(icell, aL0, pivot);
         }
         const buf8 = this.buf8;
@@ -329,20 +338,18 @@ export class BidiTrieContainer {
         let inext;
         // find a matching cell: move down
         for (;;) {
-            const binfo = buf32[icell+SEGMENT_INFO];
-            // length of segment
-            const bR = binfo >>> 24;
+            const bR = buf32[icell+SEGMENT_LENGTH];
             // skip boundary cells
             if ( bR === 0 ) {
                 icell = buf32[icell+BCELL_NEXT_AND];
                 continue;
             }
-            let bl = char0 + (binfo & 0x00FFFFFF);
+            let bl = char0 + buf32[icell+SEGMENT_OFFSET];
             // if first character is no match, move to next descendant
             if ( buf8[bl] !== buf8[aL+al] ) {
                 inext = buf32[icell+CELL_OR];
                 if ( inext === 0 ) {
-                    inext = this.addCell(0, 0, toSegmentInfo(aL0, al, aR));
+                    inext = this.addCell(0, 0, aL0 + al, aR - al);
                     buf32[icell+CELL_OR] = inext;
                     return this.addLeft(inext, aL0, pivot);
                 }
@@ -375,16 +382,16 @@ export class BidiTrieContainer {
                     continue;
                 }
                 // add needle remainder
-                icell = this.addCell(0, 0, toSegmentInfo(aL0, al, aR));
+                icell = this.addCell(0, 0, aL0 + al, aR - al);
                 buf32[inext+CELL_AND] = icell;
                 return this.addLeft(icell, aL0, pivot);
             }
             // some characters matched
             // split current segment
             bl -= char0;
-            buf32[icell+SEGMENT_INFO] = bi << 24 | bl;
+            buf32[icell+SEGMENT_LENGTH] = bi;
             inext = this.addCell(
-                buf32[icell+CELL_AND], 0, bR - bi << 24 | bl + bi
+                buf32[icell+CELL_AND], 0, bl + bi, bR - bi
             );
             buf32[icell+CELL_AND] = inext;
             // needle remainder: no = need boundary cell
@@ -392,7 +399,7 @@ export class BidiTrieContainer {
                 return this.addLeft(icell, aL0, pivot);
             }
             // needle remainder: yes = need new cell for remaining characters
-            icell = this.addCell(0, 0, toSegmentInfo(aL0, al, aR));
+            icell = this.addCell(0, 0, aL0 + al, aR - al);
             buf32[inext+CELL_OR] = icell;
             return this.addLeft(icell, aL0, pivot);
         }
@@ -407,7 +414,7 @@ export class BidiTrieContainer {
         // add boundary cell if none exist
         if (
             iboundary === 0 ||
-            buf32[iboundary+SEGMENT_INFO] > BCELL_EXTRA_MAX
+            buf32[iboundary+SEGMENT_LENGTH] !== 0
         ) {
             const inext = iboundary;
             iboundary = this.allocateCell();
@@ -428,8 +435,9 @@ export class BidiTrieContainer {
             buf32[iboundary+BCELL_ALT_AND] = icell;
         }
         // special case: first node in trie
-        if ( buf32[icell+SEGMENT_INFO] === 0 ) {
-            buf32[icell+SEGMENT_INFO] = toSegmentInfo(aL0, 0, pivot);
+        if ( buf32[icell+SEGMENT_LENGTH] === 0 ) {
+            buf32[icell+SEGMENT_OFFSET] = aL0;
+            buf32[icell+SEGMENT_LENGTH] = pivot;
             iboundary = this.allocateCell();
             buf32[icell+CELL_AND] = iboundary;
             return iboundary;
@@ -438,9 +446,9 @@ export class BidiTrieContainer {
         let ar = pivot, inext;
         // find a matching cell: move down
         for (;;) {
-            const binfo = buf32[icell+SEGMENT_INFO];
+            const len = buf32[icell+SEGMENT_LENGTH];
             // skip boundary cells
-            if ( binfo <= BCELL_EXTRA_MAX ) {
+            if ( len === 0 ) {
                 inext = buf32[icell+CELL_AND];
                 if ( inext !== 0 ) {
                     icell = inext;
@@ -448,13 +456,13 @@ export class BidiTrieContainer {
                 }
                 iboundary = this.allocateCell();
                 buf32[icell+CELL_AND] =
-                    this.addCell(iboundary, 0, toSegmentInfo(aL0, 0, ar));
+                    this.addCell(iboundary, 0, aL0, ar);
                 // TODO: boundary cell might be last
                 // add remainder + boundary cell
                 return iboundary;
             }
-            const bL = char0 + (binfo & 0x00FFFFFF);
-            const bR = bL + (binfo >>> 24);
+            const bL = char0 + buf32[icell+SEGMENT_OFFSET];
+            const bR = bL + len;
             let br = bR;
             // if first character is no match, move to next descendant
             if ( buf8[br-1] !== buf8[aL+ar-1] ) {
@@ -462,7 +470,7 @@ export class BidiTrieContainer {
                 if ( inext === 0 ) {
                     iboundary = this.allocateCell();
                     inext = this.addCell(
-                        iboundary, 0, toSegmentInfo(aL0, 0, ar)
+                        iboundary, 0, aL0, ar
                     );
                     buf32[icell+CELL_OR] = inext;
                     return iboundary;
@@ -494,7 +502,7 @@ export class BidiTrieContainer {
                 // r: 0 & vvvvvvv
                 if ( ar === 0 ) {
                     // boundary cell already present
-                    if ( buf32[inext+BCELL_EXTRA] <= BCELL_EXTRA_MAX ) {
+                    if ( buf32[inext+SEGMENT_LENGTH] === 0 ) {
                         return inext;
                     }
                     // need boundary cell
@@ -516,10 +524,10 @@ export class BidiTrieContainer {
                     // eslint-disable-next-line no-debugger
                     debugger; // jshint ignore:line
                     // boundary cell + needle remainder
-                    inext = this.addCell(0, 0, 0);
+                    inext = this.allocateCell();
                     buf32[icell+CELL_AND] = inext;
                     buf32[inext+CELL_AND] =
-                        this.addCell(0, 0, toSegmentInfo(aL0, 0, ar));
+                        this.addCell(0, 0, aL0, ar);
                 }
             }
             // some segment characters matched
@@ -527,11 +535,12 @@ export class BidiTrieContainer {
             // b: yyyyyyyvvvvvvv
             else {
                 // split current cell
-                buf32[icell+SEGMENT_INFO] = (bR - br) << 24 | (br - char0);
+                buf32[icell+SEGMENT_OFFSET] = br - char0;
+                buf32[icell+SEGMENT_LENGTH] = bR - br;
                 inext = this.addCell(
                     buf32[icell+CELL_AND],
                     0,
-                    (br - bL) << 24 | (bL - char0)
+                    bL - char0, br - bL
                 );
                 // needle remainder: no = need boundary cell
                 // a:        vvvvvvv
@@ -552,7 +561,7 @@ export class BidiTrieContainer {
                     buf32[icell+CELL_AND] = inext;
                     iboundary = this.allocateCell();
                     buf32[inext+CELL_OR] = this.addCell(
-                        iboundary, 0, toSegmentInfo(aL0, 0, ar)
+                        iboundary, 0, aL0, ar
                     );
                     return iboundary;
                 }
@@ -583,7 +592,7 @@ export class BidiTrieContainer {
         if ( typeof selfie !== 'object' || selfie === null ) { return false; }
         if ( selfie.version !== VERSION ) { return false; }
         if ( selfie.buf32 instanceof Uint32Array === false ) { return false; }
-        const byteLength = selfie.buf32.length << 2;
+        const byteLength = selfie.buf32.byteLength;
         if ( byteLength === 0 ) { return false; }
         const checksum = await getChecksumAsync(selfie.buf32.subarray(TRIE0_U32_START));
         if ( selfie.checksum !== checksum ) { return false; }
@@ -599,11 +608,11 @@ export class BidiTrieContainer {
         if ( n === this.lastStoredLen && s === this.lastStored ) {
             return this.lastStoredIndex;
         }
-        this.lastStored = s;
-        this.lastStoredLen = n;
         if ( (this.buf8.length - this.buf32[CHAR1_SLOT]) < n ) {
             this.growBuf(0, n);
         }
+        this.lastStored = s;
+        this.lastStoredLen = n;
         const offset = this.buf32[CHAR1_SLOT];
         this.buf32[CHAR1_SLOT] = offset + n;
         const buf8 = this.buf8;
@@ -707,24 +716,16 @@ export class BidiTrieContainer {
                     this.icell = this.forks.pop();
                 }
                 const buf32 = this.container.buf32;
-                const buf8 = this.container.buf8;
                 for (;;) {
                     const ialt = buf32[this.icell+CELL_OR];
-                    const v = buf32[this.icell+SEGMENT_INFO];
-                    const offset = v & 0x00FFFFFF;
-                    let i0 = buf32[CHAR0_SLOT] + offset;
-                    const len = v >>> 24;
-                    for ( let i = 0; i < len; i++ ) {
-                        this.charBuf[i] = buf8[i0+i];
-                    }
+                    const offset = buf32[this.icell+SEGMENT_OFFSET];
+                    const len = buf32[this.icell+SEGMENT_LENGTH];
                     if ( len !== 0 && ialt !== 0 ) {
                         this.forks.push(ialt, this.dir, this.pattern);
                     }
                     const inext = buf32[this.icell+CELL_AND];
                     if ( len !== 0 ) {
-                        const s = this.textDecoder.decode(
-                            new Uint8Array(this.charBuf.buffer, 0, len)
-                        );
+                        const s = this.container.extractString(offset, len);
                         if ( this.dir > 0 ) {
                             this.pattern += s;
                         } else if ( this.dir < 0 ) {
@@ -750,11 +751,9 @@ export class BidiTrieContainer {
             },
             container: this,
             icell: iroot,
-            charBuf: new Uint8Array(256),
             pattern: '',
             dir: 1,
             forks: [],
-            textDecoder: new TextDecoder(),
             [Symbol.iterator]() { return this; },
         };
     }
@@ -777,14 +776,16 @@ export class BidiTrieContainer {
         this.buf32[icell+0] = 0;
         this.buf32[icell+1] = 0;
         this.buf32[icell+2] = 0;
+        this.buf32[icell+3] = 0;
         return icell;
     }
 
-    addCell(iand, ior, v) {
+    addCell(iand, ior, offset, len) {
         const icell = this.allocateCell();
         this.buf32[icell+CELL_AND] = iand;
         this.buf32[icell+CELL_OR] = ior;
-        this.buf32[icell+SEGMENT_INFO] = v;
+        this.buf32[icell+SEGMENT_OFFSET] = offset;
+        this.buf32[icell+SEGMENT_LENGTH] = len;
         return icell;
     }
 
@@ -813,7 +814,11 @@ export class BidiTrieContainer {
     }
 
     shrinkBuf() {
-        const char0 = this.buf32[TRIE1_SLOT] + MIN_FREE_CELL_BYTE_LENGTH;
+        // Never move the characters right when shrinking a full buffer.
+        const char0 = Math.min(
+            this.buf32[CHAR0_SLOT],
+            this.buf32[TRIE1_SLOT] + MIN_FREE_CELL_BYTE_LENGTH
+        );
         const char1 = char0 + this.buf32[CHAR1_SLOT] - this.buf32[CHAR0_SLOT];
         const bufLen = char1 + 256;
         if ( char0 !== this.buf32[CHAR0_SLOT] ) {
@@ -868,7 +873,7 @@ export class BidiTrieContainer {
         const module = await BidiTrieContainer.#getWasmModule(wasmModuleFetcher);
         if ( module instanceof WebAssembly.Module === false ) { return false; }
         await this.#instantiateWASM();
-        return true;
+        return this.wasmMemory !== null;
     }
 
     async #instantiateWASM() {
@@ -882,6 +887,8 @@ export class BidiTrieContainer {
             imports: { memory, extraHandler: this.extraHandler }
         });
         if ( instance instanceof WebAssembly.Instance === false ) { return; }
+        // An older matcher would interpret the new cells as packed segments.
+        if ( instance.exports.version?.value !== VERSION ) { return; }
         this.wasmMemory = memory;
         const curPageCount = memory.buffer.byteLength >>> 16;
         const newPageCount = roundToPageSize(this.buf8.byteLength) >>> 16;
