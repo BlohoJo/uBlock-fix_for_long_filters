@@ -1427,8 +1427,7 @@ async function onMessage(request) {
         break;
 
     case 'writeHiddenSettings':
-        µb.changeHiddenSettings(µb.hiddenSettingsFromString(request.content));
-        break;
+        return µb.changeHiddenSettings(µb.hiddenSettingsFromString(request.content));
 
     default:
         return vAPI.messaging.UNHANDLED;

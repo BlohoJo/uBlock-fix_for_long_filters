@@ -316,12 +316,13 @@ function createDefaultProps() {
         });
 
         await Promise.all([
-            µb.loadSelectedFilterLists().then(( ) => {
-                ubolog(`List selection ready ${Date.now()-vAPI.T0} ms after launch`);
-            }),
+            µb.loadBadLists(),
             µb.loadUserSettings().then(fetched => {
                 ubolog(`User settings ready ${Date.now()-vAPI.T0} ms after launch`);
                 onUserSettingsReady(fetched);
+                return µb.loadSelectedFilterLists();
+            }).then(( ) => {
+                ubolog(`List selection ready ${Date.now()-vAPI.T0} ms after launch`);
             }),
             µb.loadPublicSuffixList().then(( ) => {
                 ubolog(`PSL ready ${Date.now()-vAPI.T0} ms after launch`);

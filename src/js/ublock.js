@@ -183,15 +183,23 @@ import µb from './background.js';
 // https://www.reddit.com/r/uBlockOrigin/comments/8524cf/my_custom_scriptlets_doesnt_work_what_am_i_doing/
 
 µb.changeHiddenSettings = function(hs) {
+    const mustReloadLists =
+        hs.overrideBadlists !== this.hiddenSettings.overrideBadlists;
     const mustReloadResources =
         hs.userResourcesLocation !== this.hiddenSettings.userResourcesLocation;
     this.hiddenSettings = hs;
     this.saveHiddenSettings();
     if ( mustReloadResources ) {
         redirectEngine.invalidateResourcesSelfie(io);
-        this.loadRedirectResources();
+        if ( mustReloadLists === false ) {
+            this.loadRedirectResources();
+        }
     }
     broadcast({ what: 'hiddenSettingsChanged' });
+    if ( mustReloadLists ) {
+        this.selfieManager.destroy({ suspend: true });
+        return this.loadFilterLists();
+    }
 };
 
 /******************************************************************************/
