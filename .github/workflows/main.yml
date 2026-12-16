@@ -15,11 +15,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      # Manual runs always build the fix, even when launched from master.
+      # Build the exact commit selected when the run was triggered.
       - name: Check out the release source
         uses: actions/checkout@v6
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && 'refs/heads/fix/biditrie-4250' || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Set up Node.js for the regression suite
@@ -29,11 +29,11 @@ jobs:
           node-version: '24'
           package-manager-cache: false
 
-      - name: Test the bidi-trie fix
+      - name: Run regression tests
         if: github.event_name == 'workflow_dispatch'
         env:
           UBO_4250_STRESS: '1'
-        run: node --test tests/biditrie.test.mjs tests/issue-4250.test.mjs tests/long-pattern.test.mjs
+        run: node --test tests/*.test.mjs
 
       - name: Prepare release metadata
         shell: bash
@@ -51,7 +51,7 @@ jobs:
                   else . end' "$manifest" > "$manifest.tmp"
               mv "$manifest.tmp" "$manifest"
             done
-            echo 'Unofficial test build of fix/biditrie-4250. The regression tests passed.' > release.body.txt
+            printf 'Unofficial test build of `%s`. The regression tests passed.\n' "$GITHUB_REF_NAME" > release.body.txt
           else
             tag="$GITHUB_REF_NAME"
             sed '/^----------/q' CHANGELOG.md > release.body.txt
