@@ -38,6 +38,7 @@ import {
     permanentURLFiltering,
 } from './filtering-engines.js';
 import { ubolog, ubologSet } from './console.js';
+import µb, { urlhausVivaldiURL } from './background.js';
 
 import cosmeticFilteringEngine from './cosmetic-filtering.js';
 import { getTrustedTokens } from './trusted-tokens.js';
@@ -49,7 +50,6 @@ import punycode from '../lib/punycode.js';
 import { redirectEngine } from './redirect-engine.js';
 import staticExtFilteringEngine from './static-ext-filtering.js';
 import { staticFilteringReverseLookup } from './reverselookup.js';
-import µb from './background.js';
 
 /******************************************************************************/
 
@@ -287,7 +287,7 @@ import µb from './background.js';
 
     for ( const key in hsDefault ) {
         if ( Object.hasOwn(hsDefault, key) === false ) { continue; }
-        if ( Object.hasOwn(hsAdmin, name) ) { continue; }
+        if ( Object.hasOwn(hsAdmin, key) ) { continue; }
         if ( typeof hs[key] !== typeof hsDefault[key] ) { continue; }
         this.hiddenSettings[key] = hs[key];
     }
@@ -451,6 +451,48 @@ onBroadcast(msg => {
 
 /******************************************************************************/
 
+// Keep the complete map so changing an exception takes effect both ways
+// without a network request. Only exact list URLs can be exceptions.
+function overridesBadList(url, settings = µb.hiddenSettings) {
+    return /^[a-z-]+:\/\//.test(url) &&
+        settings.overrideBadlists.split(/[\s|]+/).includes(url);
+}
+
+// undefined = allowed, false = skip compilation, true = remove entirely.
+function badListStatus(url) {
+    const status = µb.badLists.get(url);
+    if ( status === undefined || overridesBadList(url) ) { return; }
+    return status;
+}
+
+let badListsReady = false;
+
+function updateBadLists(content) {
+    // Keep enforcing the last known entries while a purged asset reloads.
+    badListsReady = typeof content === 'string' && content !== '';
+    if ( badListsReady === false ) { return; }
+    const lists = new Map();
+    for ( const line of content.trim().split(/\s*[\n\r]+\s*/) ) {
+        if ( line === '' || line.startsWith('#') ) { continue; }
+        const fields = line.split(/\s+/);
+        lists.set(fields[0], fields.length === 2);
+    }
+    µb.badLists = lists;
+}
+
+// Also needed when startup restores the engine from a selfie, skipping
+// getAvailableLists(). A newer asset update takes precedence over this read.
+µb.loadBadLists = async function() {
+    if ( badListsReady ) { return; }
+    const { content } = await io.get('ublock-badlists', {
+        favorLocal: true,
+        silent: true,
+    });
+    if ( badListsReady === false ) { updateBadLists(content); }
+};
+
+/******************************************************************************/
+
 µb.loadSelectedFilterLists = async function() {
     const bin = await vAPI.storage.get('selectedFilterLists');
     if ( bin instanceof Object && Array.isArray(bin.selectedFilterLists) ) {
@@ -461,7 +503,25 @@ onBroadcast(msg => {
     // https://github.com/gorhill/uBlock/issues/747
     //   Select default filter lists if first-time launch.
     const lists = await io.metadata();
-    this.saveSelectedFilterLists(this.autoSelectRegionalFilterLists(lists));
+    const selected = this.autoSelectRegionalFilterLists(lists);
+    const index = selected.indexOf('urlhaus-1');
+    if ( index === -1 || overridesBadList(urlhausVivaldiURL) === false ) {
+        return this.saveSelectedFilterLists(selected);
+    }
+
+    // Seed a normal, removable Custom list only when there is no saved
+    // selection. Persist both halves together before Chromium restarts.
+    selected[index] = urlhausVivaldiURL;
+    const imported = new Set(this.userSettings.importedLists);
+    imported.add(urlhausVivaldiURL);
+    this.userSettings.importedLists = Array.from(imported);
+    this.userSettings.externalLists = this.userSettings.importedLists.join('\n');
+    this.selectedFilterLists = Array.from(new Set(selected));
+    return vAPI.storage.set({
+        importedLists: this.userSettings.importedLists,
+        externalLists: this.userSettings.externalLists,
+        selectedFilterLists: this.selectedFilterLists,
+    });
 };
 
 µb.saveSelectedFilterLists = function(newKeys, append = false) {
@@ -571,7 +631,7 @@ onBroadcast(msg => {
     for ( const url of urls ) {
         if ( reIgnore.test(url) || !reValid.test(url) ) { continue; }
         // Ignore really bad lists.
-        if ( this.badLists.get(url) === true ) { continue; }
+        if ( badListStatus(url) === true ) { continue; }
         out.add(url);
     }
     return Array.from(out);
@@ -733,6 +793,7 @@ onBroadcast(msg => {
 /******************************************************************************/
 
 µb.getAvailableLists = async function() {
+    await this.loadBadLists();
     const newAvailableLists = {};
 
     // User filter list
@@ -761,22 +822,12 @@ onBroadcast(msg => {
 
     // Load previously saved available lists -- these contains data
     // computed at run-time, we will reuse this data if possible
-    const [ bin, registeredAssets, badlists ] = await Promise.all([
+    const [ bin, registeredAssets ] = await Promise.all([
         Object.keys(this.availableFilterLists).length !== 0
             ? { availableFilterLists: this.availableFilterLists }
             : vAPI.storage.get('availableFilterLists'),
         io.metadata(),
-        this.badLists.size === 0 ? io.get('ublock-badlists') : false,
     ]);
-
-    if ( badlists instanceof Object ) {
-        for ( const line of badlists.content.split(/\s*[\n\r]+\s*/) ) {
-            if ( line === '' || line.startsWith('#') ) { continue; }
-            const fields = line.split(/\s+/);
-            const remove = fields.length === 2;
-            this.badLists.set(fields[0], remove);
-        }
-    }
 
     const oldAvailableLists = bin && bin.availableFilterLists || {};
 
@@ -787,6 +838,10 @@ onBroadcast(msg => {
 
     // Load set of currently selected filter lists
     const selectedListset = new Set(this.selectedFilterLists);
+    // A restored backup may have no registry entry to unregister below.
+    for ( const key of selectedListset ) {
+        if ( badListStatus(key) === true ) { selectedListset.delete(key); }
+    }
 
     // Remove imported filter lists which are already present in stock lists
     for ( const [ stockAssetKey, stockEntry ] of Object.entries(newAvailableLists) ) {
@@ -825,7 +880,7 @@ onBroadcast(msg => {
         const listURL = Array.isArray(oldEntry.contentURL)
             ? oldEntry.contentURL[0]
             : oldEntry.contentURL;
-        if ( this.badLists.has(listURL) ) { continue; }
+        if ( badListStatus(listURL) !== undefined ) { continue; }
         const newEntry = {
             content: 'filters',
             contentURL: listURL,
@@ -851,8 +906,16 @@ onBroadcast(msg => {
     }
 
     // Mark lists as disabled/enabled according to selected listset
+    const vivaldiDefault = overridesBadList(urlhausVivaldiURL, this.hiddenSettingsDefault);
     for ( const [ assetKey, asset ] of Object.entries(newAvailableLists) ) {
         asset.off = selectedListset.has(assetKey) === false;
+        if ( assetKey === urlhausVivaldiURL ) {
+            asset.title = 'Online Malicious URL Blocklist (Vivaldi)';
+            asset.isDefault = vivaldiDefault;
+        } else if ( assetKey === 'urlhaus-1' ) {
+            asset.isDefault = vivaldiDefault === false;
+            asset.isImportant = true;
+        }
     }
 
     // Reuse existing metadata
@@ -892,6 +955,14 @@ onBroadcast(msg => {
 
 /******************************************************************************/
 
+// A saved engine is valid only for the selected lists and the badlists
+// decisions in effect when it was built. An update can change these before
+// the engine reloads, even while the snapshot timer is running.
+let activeListState;
+const listState = ( ) => JSON.stringify(
+    µb.selectedFilterLists.map(key => [ key, badListStatus(key) ])
+);
+
 µb.loadFilterLists = async function loadFilterLists() {
     ubolog('loadFilterLists() Start');
     const { promise, resolve } = Promise.withResolvers();
@@ -906,6 +977,7 @@ onBroadcast(msg => {
     ubolog(`loadFilterLists() Redirects/scriptlets ready at ${elapsed()}`);
 
     const lists = await this.getAvailableLists();
+    const state = listState();
     µb.availableFilterLists = lists;
     ubolog(`loadFilterLists() available lists ready at ${elapsed()}`);
     vAPI.storage.set({ 'availableFilterLists': µb.availableFilterLists });
@@ -969,6 +1041,7 @@ onBroadcast(msg => {
 
     snfeNew.freeze();
     µb.staticNetFilteringEngine = snfeNew;
+    activeListState = state;
     ubolog(`loadFilterLists() New static network filtering engine instance used at ${elapsed()}`);
 
     staticExtFilteringEngine.freeze();
@@ -1003,7 +1076,7 @@ onBroadcast(msg => {
     //   format.
     if (
         this.compiledFormatChanged === false &&
-        this.badLists.has(assetKey) === false
+        badListStatus(assetKey) === undefined
     ) {
         const content = await io.fromCache(compiledPath);
         const compilerVersion = `${this.systemSettings.compiledMagic}\n`;
@@ -1013,7 +1086,7 @@ onBroadcast(msg => {
     }
 
     // Skip downloading really bad lists.
-    if ( this.badLists.get(assetKey) ) {
+    if ( badListStatus(assetKey) === true ) {
         return { assetKey, content: '' };
     }
 
@@ -1030,7 +1103,7 @@ onBroadcast(msg => {
     this.extractFilterListMetadata(assetKey, rawDetails.content);
 
     // Skip compiling bad lists.
-    if ( this.badLists.has(assetKey) ) {
+    if ( badListStatus(assetKey) !== undefined ) {
         return { assetKey, content: '' };
     }
 
@@ -1053,7 +1126,10 @@ onBroadcast(msg => {
     if ( listEntry.group !== 'custom' ) { return; }
     const data = io.extractMetadataFromList(raw, [ 'Title', 'Homepage' ]);
     const props = {};
-    if ( data.title && data.title !== listEntry.title ) {
+    if (
+        assetKey !== urlhausVivaldiURL &&
+        data.title && data.title !== listEntry.title
+    ) {
         props.title = listEntry.title = orphanizeString(data.title);
     }
     if ( data.homepage && /^https?:\/\/\S+/.test(data.homepage) ) {
@@ -1261,9 +1337,11 @@ onBroadcast(msg => {
         createTimer.off();
         if ( µb.inMemoryFilters.length !== 0 ) { return; }
         if ( Object.keys(µb.availableFilterLists).length === 0 ) { return; }
+        if ( activeListState !== listState() ) { return; }
         await Promise.all([
             io.toCache('selfie/staticMain', {
                 magic: µb.systemSettings.selfieMagic,
+                listState: activeListState,
                 availableFilterLists: µb.availableFilterLists,
             }),
             staticExtFilteringEngine.toSelfie().then(selfie =>
@@ -1281,9 +1359,11 @@ onBroadcast(msg => {
         const selfie = await io.fromCache('selfie/staticMain');
         if ( selfie instanceof Object === false ) { return false; }
         if ( selfie.magic !== µb.systemSettings.selfieMagic ) { return false; }
+        if ( selfie.listState !== listState() ) { return false; }
         if ( selfie.availableFilterLists instanceof Object === false ) { return false; }
         if ( Object.keys(selfie.availableFilterLists).length === 0 ) { return false; }
         µb.availableFilterLists = selfie.availableFilterLists;
+        activeListState = selfie.listState;
         return true;
     };
 
@@ -1443,7 +1523,7 @@ onBroadcast(msg => {
     }
 
     if ( binNotEmpty ) {
-        vAPI.storage.set(bin);
+        await vAPI.storage.set(bin);
     }
 
     let userFiltersAfter;
@@ -1556,7 +1636,7 @@ onBroadcast(msg => {
             if (
                 Object.hasOwn(this.availableFilterLists, details.assetKey) === false ||
                 this.selectedFilterLists.indexOf(details.assetKey) === -1 ||
-                this.badLists.get(details.assetKey)
+                badListStatus(details.assetKey) === true
             ) {
                 return;
             }
@@ -1576,13 +1656,16 @@ onBroadcast(msg => {
                         details.assetKey,
                         details.content
                     );
-                    if ( this.badLists.has(details.assetKey) === false ) {
+                    if ( badListStatus(details.assetKey) === undefined ) {
                         io.toCache(`compiled/${details.assetKey}`,
                             this.compileFilters(details.content, {
                                 assetKey: details.assetKey,
                                 trustedSource: this.isTrustedList(details.assetKey),
                             })
                         );
+                    } else {
+                        // A later exception must use the latest raw filters.
+                        this.removeCompiledFilterList(details.assetKey);
                     }
                 }
             } else {
@@ -1593,7 +1676,7 @@ onBroadcast(msg => {
                 this.compilePublicSuffixList(details.content);
             }
         } else if ( details.assetKey === 'ublock-badlists' ) {
-            this.badLists = new Map();
+            updateBadLists(details.content);
         }
         broadcast({
             what: 'assetUpdated',
@@ -1671,6 +1754,10 @@ onBroadcast(msg => {
         }
         const selectedListset = new Set(this.selectedFilterLists);
         let selectedListModified = false;
+        // The fork owns this default. Upstream catalog changes must not
+        // toggle either of the user's URLhaus choices.
+        oldDefaultListset.delete('urlhaus-1');
+        newDefaultListset.delete('urlhaus-1');
         for ( const assetKey of oldDefaultListset ) {
             if ( newDefaultListset.has(assetKey) ) { continue; }
             selectedListset.delete(assetKey);

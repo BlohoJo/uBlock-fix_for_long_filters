@@ -46,6 +46,9 @@ if ( vAPI.webextFlavor === undefined ) {
 
 /******************************************************************************/
 
+export const urlhausVivaldiURL =
+    'https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-vivaldi-online.txt';
+
 const hiddenSettingsDefault = {
     allowGenericProceduralFilters: false,
     assetFetchTimeout: 30,
@@ -78,6 +81,7 @@ const hiddenSettingsDefault = {
     manualUpdateAssetFetchPeriod: 500,
     modifyWebextFlavor: 'unset',
     noScriptingCSP: 'script-src http: https:',
+    overrideBadlists: urlhausVivaldiURL,
     popupFontSize: 'unset',
     popupPanelDisabledSections: 0,
     popupPanelHeightMode: 0,

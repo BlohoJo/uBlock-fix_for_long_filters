@@ -44,6 +44,7 @@ const uselessKeys = [
 const sensitiveValues = [
     'filterset (user)',
     'userSettings.popupPanelSections',
+    'hiddenSettings.overrideBadlists',
     'hiddenSettings.userResourcesLocation',
     'trustedset.added',
     'hostRuleset.added',

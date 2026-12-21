@@ -16,6 +16,10 @@
 uBlock Origin (uBO)
 </h1>
 
+> **Unofficial fork.** New profiles use the URLhaus Vivaldi list under **Custom**.
+> See [switching an existing profile and editing `overrideBadlists`](docs/override-badlists.md)
+> and [the large-list trie fix](docs/biditrie-4250.md).
+
 | Browser   | Install from ... | Status |
 | :-------: | ---------------- | ------ |
 | <img src="https://github.com/user-attachments/assets/b0136512-56a5-4856-8c50-4971c957a24f" alt="Get uBlock Origin for Firefox"> | <a href="https://addons.mozilla.org/addon/ublock-origin/">Firefox Add-ons</a> | [uBO works best on Firefox](https://github.com/gorhill/uBlock/wiki/uBlock-Origin-works-best-on-Firefox) |
