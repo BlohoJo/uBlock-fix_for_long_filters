@@ -2,7 +2,7 @@
 
 #### Important Note 
 
-In the current [official build of uBlock Origin](https://github.com/gorhill/ublock), if users *do* try to manually import (on the bottom of the "Filter lists" tab) any of badlisted filters, [they don't currently get any kind of note or message](https://github.com/uBlockOrigin/uBlock-issues/issues/4259) saying that the filters have been badlisted. Instead it will show `0 used out of 0`, and if the user clicks the "eye" 👁 icon to open the list, it lists all >200,000 filters as being downloaded (if using a URLhaus Lite filter for example)... but uBlock does not actually compile the list and make use of them.
+In the current [official build of uBlock Origin](https://github.com/gorhill/ublock), if users *do* try to manually import (on the bottom of the "Filter lists" tab) any of the URLhaus badlisted filters, [they don't currently get any kind of note or message](https://github.com/uBlockOrigin/uBlock-issues/issues/4259) saying that the filters have been badlisted. Instead it will show `0 used out of 0`, and if the user clicks the "eye" 👁 icon to open the list, it lists all >200,000 filters as being downloaded (if using a URLhaus Lite filter for example)... but uBlock does not actually compile the list and make use of them.
 
 Here's uBlock's full URLhaus badlist (as of 12/21/2026):
 
