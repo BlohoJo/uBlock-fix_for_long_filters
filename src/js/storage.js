@@ -504,14 +504,16 @@ function updateBadLists(content) {
     //   Select default filter lists if first-time launch.
     const lists = await io.metadata();
     const selected = this.autoSelectRegionalFilterLists(lists);
-    const index = selected.indexOf('urlhaus-1');
-    if ( index === -1 || overridesBadList(urlhausVivaldiURL) === false ) {
+    if (
+        selected.includes('urlhaus-1') === false ||
+        overridesBadList(urlhausVivaldiURL) === false
+    ) {
         return this.saveSelectedFilterLists(selected);
     }
 
-    // Seed a normal, removable Custom list only when there is no saved
-    // selection. Persist both halves together before Chromium restarts.
-    selected[index] = urlhausVivaldiURL;
+    // Keep the bundled host list and add Vivaldi as a removable Custom
+    // subscription. Persist both settings together before Chromium restarts.
+    selected.push(urlhausVivaldiURL);
     const imported = new Set(this.userSettings.importedLists);
     imported.add(urlhausVivaldiURL);
     this.userSettings.importedLists = Array.from(imported);
@@ -912,9 +914,6 @@ function updateBadLists(content) {
         if ( assetKey === urlhausVivaldiURL ) {
             asset.title = 'Online Malicious URL Blocklist (Vivaldi)';
             asset.isDefault = vivaldiDefault;
-        } else if ( assetKey === 'urlhaus-1' ) {
-            asset.isDefault = vivaldiDefault === false;
-            asset.isImportant = true;
         }
     }
 

@@ -77,6 +77,7 @@ const removed = 'https://lists.test/removed.txt';
 const badlists = `# Disabled lists\n${vivaldi}\n${other}\n${removed} remove\n`;
 const requests = [];
 const sources = new Map([
+    [ 'assets/thirdparties/urlhaus-filter/urlhaus-filter-online.txt', '||host-list.test^' ],
     [ vivaldi, '! Title: Changing feed title\n||one.test^' ],
     [ other, '||two.test^' ],
     [ removed, '||three.test^' ],
@@ -113,7 +114,7 @@ async function profile(saved = {}, policy = {}) {
     await µb.loadSelectedFilterLists();
 }
 
-test('Fresh profiles select a removable Vivaldi Custom list and persist both settings', async () => {
+test('Fresh profiles persist both URLhaus lists and can remove Vivaldi independently', async () => {
     await profile();
     assert.equal(µb.hiddenSettings.overrideBadlists, vivaldi);
     const saved = vAPI.storage.data;
@@ -121,21 +122,58 @@ test('Fresh profiles select a removable Vivaldi Custom list and persist both set
     assert.equal(saved.externalLists, vivaldi);
     assert.ok(saved.selectedFilterLists.includes(vivaldi));
     assert.ok(saved.selectedFilterLists.includes('easylist'));
-    assert.ok(!saved.selectedFilterLists.includes('urlhaus-1'));
+    assert.ok(saved.selectedFilterLists.includes('urlhaus-1'));
     await µb.loadFilterLists();
     const lists = µb.availableFilterLists;
     assert.equal(lists[vivaldi].title, 'Online Malicious URL Blocklist (Vivaldi)');
     assert.equal(lists[vivaldi].group, 'custom');
     assert.equal(lists[vivaldi].isDefault, true);
     assert.equal(lists[vivaldi].off, false);
-    assert.equal(lists['urlhaus-1'].off, true);
-    assert.equal(lists['urlhaus-1'].isDefault, false);
+    assert.equal(lists['urlhaus-1'].off, false);
+    assert.equal(lists['urlhaus-1'].isDefault, true);
     assert.equal(µb.isTrustedList(vivaldi), false);
+    assert.equal(match('host-list.test'), 1);
     assert.equal(match('one.test'), 1);
     µb.applyFilterListSelection({ toRemove: [ vivaldi ] });
     await profile(saved);
     assert.deepEqual(µb.userSettings.importedLists, []);
     assert.ok(!µb.selectedFilterLists.includes(vivaldi));
+    assert.ok(µb.selectedFilterLists.includes('urlhaus-1'));
+});
+
+test('The bundled host list works even when the first Vivaldi request fails', async () => {
+    await profile();
+    await io.remove(vivaldi);
+    await io.remove('compiled/' + vivaldi);
+    const fetch = io.fetchFilterList;
+    let failed = false;
+    io.fetchFilterList = async url => {
+        if ( url !== vivaldi ) { return fetch(url); }
+        failed = true;
+        return { url, content: '', error: 'ENETUNREACH' };
+    };
+    try {
+        await µb.loadFilterLists();
+        assert.ok(failed);
+        assert.equal(match('host-list.test'), 1);
+        assert.equal(match('one.test'), 0);
+    } finally {
+        io.fetchFilterList = fetch;
+    }
+    await µb.loadFilterLists();
+    assert.equal(match('host-list.test'), 1);
+    assert.equal(match('one.test'), 1);
+});
+
+test('An upgrade keeps each saved combination of URLhaus selections', async () => {
+    for ( const selected of [ [], [ vivaldi ], [ 'urlhaus-1' ], [ 'urlhaus-1', vivaldi ] ] ) {
+        const saved = { selectedFilterLists: selected.slice(), importedLists: [ vivaldi ] };
+        await profile(saved);
+        await µb.loadFilterLists();
+        assert.deepEqual(µb.selectedFilterLists, selected);
+        assert.equal(match('host-list.test'), Number(selected.includes('urlhaus-1')));
+        assert.equal(match('one.test'), Number(selected.includes(vivaldi)));
+    }
 });
 
 test('Existing profiles keep empty selections, other imports and explicit stock choices', async () => {
@@ -187,6 +225,7 @@ test('Only exact URLs override soft and remove entries, separated by spaces or p
     }), true);
     await change('unset');
     assert.equal(match('one.test'), 0);
+    assert.equal(match('host-list.test'), 1);
     assert.equal(match('two.test'), 0);
     assert.equal(match('three.test'), 0);
     assert.ok(!µb.userSettings.importedLists.includes(removed));

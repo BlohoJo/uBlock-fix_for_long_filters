@@ -81,9 +81,10 @@ use the original URL.
 The engine still stores offsets in signed 32-bit filter data. Growth beyond
 2 GiB of combined trie storage raises a RangeError before rounding can
 wrap. Available memory and browser limits can be lower. The separate
-hostname trie in `hntrie.js` has its own packed representation. This change
-does not expand that trie, change default subscriptions, remove entries from
-`badlists.txt`, or turn on Wasm in an extension that ships without it.
+hostname trie in `hntrie.js` has its own packed representation. The trie changes leave
+the hostname trie, `badlists.txt` and the packaged Wasm configuration intact.
+See [URLhaus defaults and exceptions](override-badlists.md) for the separate
+list-selection changes.
 
 ## Running the tests
 
@@ -91,7 +92,7 @@ Use Node.js 22 or later at the repository root. No dependencies, downloads
 or network requests are required.
 
 ```sh
-node --test tests/biditrie.test.mjs tests/issue-4250.test.mjs tests/long-pattern.test.mjs
+node --test tests/biditrie.test.mjs tests/issue-4250.test.mjs tests/long-pattern.test.mjs tests/filter-data-growth.test.mjs
 ```
 
 For the additional load tests, set `UBO_4250_STRESS=1` before the same

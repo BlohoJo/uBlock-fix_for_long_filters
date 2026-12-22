@@ -11,25 +11,28 @@ two entries.
 
 | Section | List | Selected |
 | --- | --- | --- |
-| Malware protection, security | Online Malicious URL Blocklist | No |
+| Malware protection, security | Online Malicious URL Blocklist | Yes |
 | Custom | Online Malicious URL Blocklist (Vivaldi) | Yes |
 
-The Custom entry uses the direct GitLab URL below. Its first download
-requires a connection. Check for a nonzero filter count and a successful
-update before relying on it. Subsequent updates use uBO's standard list
-updater. You can disable or remove the list, and that choice survives a restart.
+The host list ships with the extension and covers embedded requests to
+listed hosts. The Custom entry downloads from the GitLab URL below and
+adds path-specific rules for top-level navigation. Check for a successful
+download and a nonzero active filter count. If that download fails, the
+bundled list remains available. The normal updater handles both lists.
+You can uncheck either list independently or remove the Custom entry.
 
-## Switching an existing profile
+## Enabling both lists in an existing profile
 
 Saved selections and imports take precedence, even if all lists are off.
 You can switch without resetting uBO or losing your filters.
 
-1. Open **Filter lists → Custom → Import…**, paste the URL below and click
-   **Apply changes**. If that exact URL already appears in Custom, select it.
-2. Confirm that the direct entry is checked and has loaded filters. You can
-   click the list name to verify its source if a mirror has the same title.
-3. Uncheck the domain-only list and disable or remove any temporary mirror.
-   Click **Apply changes** again.
+1. Under **Filter lists → Malware protection, security**, select
+   **Online Malicious URL Blocklist**. Earlier fork profiles may have it off.
+2. Under **Custom**, select **Online Malicious URL Blocklist (Vivaldi)**.
+   If it is missing, use **Import…** and paste the direct URL below.
+3. Click **Apply changes**. Verify the source and active filter count.
+   Once the direct subscription is working, disable or remove any temporary
+   mirror and apply the changes again.
 
 ```text
 https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-vivaldi-online.txt

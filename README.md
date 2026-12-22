@@ -1,193 +1,72 @@
-[![Badge Commits]][Commit Rate]
-[![Badge Issues]][Issues]
-[![Badge Localization]][Crowdin]
-[![Badge License]][License]
-[![Badge NPM]][NPM]
-[![Badge Mozilla]][Mozilla]
-![Badge Chrome]
-[![Badge Edge]][Edge]
+# uBlock Origin fork for long filters
 
-***
+This independent, AI-assisted fork of [uBlock Origin](https://github.com/gorhill/uBlock) tests large filter lists and per-list exceptions. It uses both URLhaus Lite formats in one extension. The upstream project does not distribute or support these builds.
 
-<h1 align="center">
-<sub>
-<img src="https://github.com/gorhill/uBlock/blob/master/src/img/ublock.svg" height="38" width="38">
-</sub>
-uBlock Origin (uBO)
-</h1>
+> **Unsigned test build · 1.77.5.102**
+>
+> The browser extension manager shows `1.77.5.102`. The uBO dashboard displays `1.77.5rc2` using the extension’s version format. This is a fork build based on the earlier 1.77.5rc1 code. Use a separate test profile. For everyday browsing, choose a [supported upstream build](https://github.com/gorhill/uBlock#readme).
 
-> **Unofficial fork.** New profiles use the URLhaus Vivaldi list under **Custom**.
-> See [switching an existing profile and editing `overrideBadlists`](docs/override-badlists.md)
-> and [the large-list trie fix](docs/biditrie-4250.md).
+## Check your filter lists
 
-| Browser   | Install from ... | Status |
-| :-------: | ---------------- | ------ |
-| <img src="https://github.com/user-attachments/assets/b0136512-56a5-4856-8c50-4971c957a24f" alt="Get uBlock Origin for Firefox"> | <a href="https://addons.mozilla.org/addon/ublock-origin/">Firefox Add-ons</a> | [uBO works best on Firefox](https://github.com/gorhill/uBlock/wiki/uBlock-Origin-works-best-on-Firefox) |
-| <img src="https://github.com/user-attachments/assets/3a7569f8-688b-4eb1-a643-8d0fe173aefe" alt="Get uBlock Origin for Microsoft Edge"> | <a href="https://microsoftedge.microsoft.com/addons/detail/ublock-origin/odfafepnkmbhccpbejgmiehpchacaeak">Edge Add-ons</a> | <a href="https://blogs.windows.com/msedgedev/2026/08/07/moving-the-microsoft-edge-extensions-ecosystem-forward-with-manifest-version-3/">"Moving the Microsoft Edge extensions ecosystem forward with Manifest Version 3"</a>: "Beginning in August 2026, Microsoft Edge will start the consumer transition away from Manifest Version 2 (MV2) extensions and toward MV3. Our goal is to complete the consumer transition by the end of 2026, with enterprise deprecation following in early 2027." |
-| <img src="https://github.com/user-attachments/assets/938f080c-fe64-4e48-8b89-4bfceabb56e6" alt="Get uBlock Origin for Opera"> | <a href="https://addons.opera.com/extensions/details/ublock/">Opera Add-ons</a> |
-| <img src="https://github.com/user-attachments/assets/5463ef88-873b-4516-8514-5277664cfde7" alt="Get uBlock Origin for Chromium"> | Removed | <a href="https://developer.chrome.com/docs/extensions/develop/migrate/mv2-deprecation-timeline#aug_31st_2026_all_remaining_manifest_v2_extensions_removed_from_the_chrome_web_store">"Manifest V2 support timeline"</a>: "Aug 31st 2026: All remaining Manifest V2 extensions removed from the Chrome Web Store"<br><a href="https://github.com/uBlockOrigin/uBlock-issues/wiki/About-Google-Chrome's-%22This-extension-may-soon-no-longer-be-supported%22">About Google Chrome's "This extension may soon no longer be supported"</a> |
-| <img src="https://github.com/user-attachments/assets/2e9037c4-836d-44c1-a716-ba96e89daaff" alt="Get uBlock Origin for Thunderbird"> | <a href="https://addons.thunderbird.net/thunderbird/addon/ublock-origin/">Thunderbird Add-ons</a> | [No longer updated and stuck at 1.49.2.](https://github.com/uBlockOrigin/uBlock-issues/issues/2928) Later versions require "GitHub - Releases". |
-| <img src="https://upload.wikimedia.org/wikipedia/commons/c/c2/GitHub_Invertocat_Logo.svg" height="50" alt="Get uBlock Origin through GitHub"> | <a href="https://github.com/gorhill/uBlock/releases">GitHub - Releases</a> | Stable and development versions on Firefox, Chromium MV2, and Thunderbird. Must be placed manually into web browsers; the Chromium and Thunderbird versions usually won't auto-update.
+On a fresh profile or after a full reset, open **Dashboard → Filter lists**. Both entries are selected by default.
 
-<h3> Related: 
-<sub>
-<img src="https://github.com/gorhill/uBlock/blob/master/platform/mv3/extension/img/ublock.svg" height="24" width="24">
-</sub>
-<a href="https://github.com/uBlockOrigin/uBOL-home">uBlock Origin Lite</a>
-</h3>
+| Section | List | What it covers |
+| --- | --- | --- |
+| Malware protection, security | **Online Malicious URL Blocklist** | The bundled AdGuard Home/Pi-hole Lite list blocks requests to listed hosts and IP addresses, including embedded scripts and frames. |
+| Custom | **Online Malicious URL Blocklist (Vivaldi)** | Vivaldi Lite adds top-level navigation rules for specific paths on shared sites such as GitHub. It downloads separately. |
 
+**Upgrading from the earlier fork?** Saved list choices take precedence, even if you disabled every list. If you previously used Vivaldi alone, check **Online Malicious URL Blocklist** under **Malware protection, security** and click **Apply changes**. Leave the Vivaldi entry selected under **Custom**. No reset is needed.
 
-***
+If Vivaldi is missing, use **Custom → Import** and enter the address below. Apply the change, check for a successful update and a nonzero active filter count, then remove any duplicate mirror. If that download fails on a fresh profile, the bundled host list still works once startup finishes. You can disable either list independently.
 
-uBlock Origin (uBO) is a CPU and memory-efficient [wide-spectrum content blocker][Blocking] for Chromium and Firefox. It blocks ads, trackers, coin miners, popups, annoying anti-blockers, malware sites, etc., by default using [EasyList][EasyList], [EasyPrivacy][EasyPrivacy], [Peter Lowe's Blocklist][Peter Lowe's Blocklist], [Online Malicious URL Blocklist][Malicious Blocklist], and uBO [filter lists][uBO Filters]. There are many other lists available to block even more. Hosts files are also supported. uBO uses the EasyList filter syntax and [extends][Extended Syntax] the syntax to work with custom rules and filters.
+```text
+https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-vivaldi-online.txt
+```
 
-You may easily unselect any preselected filter lists if you think uBO blocks too much. For reference, Adblock Plus installs with only EasyList, ABP filters, and Acceptable Ads enabled by default.
+The two feeds complement each other. Neither scans downloaded files or covers traffic from external tools such as Git. The larger list takes more memory and can slow filter updates and some GitHub navigation checks. For a lighter setup, keep the host list and uncheck Vivaldi.
 
-It is important to note that using a blocker is **NOT** [theft]. Do not fall for this creepy idea. The _ultimate_ logical consequence of `blocking = theft` is the criminalization of the inalienable right to privacy.
+## What changed in this build
 
-Ads, "unintrusive" or not, are just the visible portion of the privacy-invading means entering your browser when you visit most sites. **uBO's primary goal is to help users neutralize these privacy-invading methods** in a way that welcomes those users who do not wish to use more technical means.
+The [previous test build](https://github.com/BlohoJo/uBlock-fix_for_long_filters/commit/10cd21e5bdc425a9b3901dd1e13c84026dfd61de) could count a filter and then lose the link needed to match it. When an allocation replaced the filter data array, a write could land in the discarded array. The engine now completes the allocation before writing the link. It rebuilds older engine snapshots automatically, so the first load after upgrading can take longer.
 
-***
+The earlier [#4250 fix](docs/biditrie-4250.md) is also included. It keeps typed arrays and widens the bidirectional trie’s offset, length and condition fields. A trie cell grows from 12 to 16 bytes. The fork also corrects case handling for long plain patterns.
 
-* [Documentation](#documentation)
-* [Installation](#installation)
-  * [Firefox](#firefox)
-  * [Chromium](#chromium)
-  * [Thunderbird](#thunderbird)
-  * [All Programs](#all-programs)
-  * [Enterprise Deployment](#enterprise-deployment)
-* [Release History](#release-history)
-* [Translations](#translations)
-* [About](#about)
+[Upstream 1.78.0](https://github.com/gorhill/uBlock/releases/tag/1.78.0) includes its own mitigation for [issue #4250](https://github.com/uBlockOrigin/uBlock-issues/issues/4250) and uses the host-based feed. The [maintainer’s explanation](https://github.com/uBlockOrigin/uBlock-issues/discussions/4266#discussioncomment-20432805) describes the speed and memory tradeoff for typical filter lists.
 
-## Documentation
+## Advanced settings
 
-<table>
-    <thead>
-        <tr>
-            <th>Basic Mode</th>
-            <th>Advanced Mode</th>
-        </tr>
-    </thead>
-    <tbody>
-        <tr>
-            <td>The <a href="https://github.com/gorhill/uBlock/wiki/Quick-guide:-popup-user-interface">simple popup user interface</a> for an install-it-and-forget-it type of installation that is configured optimally by default.</td>
-            <td>The <a href="https://github.com/gorhill/uBlock/wiki/Dynamic-filtering:-quick-guide">advanced popup user interface</a> includes a point-and-click firewall that is configurable on a per-site basis.</td>
-        </tr>
-        <tr>
-            <td align="center" valign="top"><a href="https://github.com/gorhill/uBlock/wiki/Quick-guide:-popup-user-interface"><img src="https://user-images.githubusercontent.com/585534/232531044-c4ac4dd5-0b60-4c1e-aabb-914be04b846c.png"/></a></td>
-            <td align="center" valign="top"><a href="https://github.com/gorhill/uBlock/wiki/Dynamic-filtering:-quick-guide"><img src="https://user-images.githubusercontent.com/585534/232531439-a8f81cc3-6622-45c4-8b32-7348cecf6e98.png"/></a></td>
-        </tr>
-    </tbody>
-</table>
+Open **Settings**, enable **I am an advanced user**, then click the gears beside it. The fork allows one exact subscription URL by default.
 
-Visit the [Wiki][Wiki] for documentation.
+```text
+overrideBadlists https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-vivaldi-online.txt
+```
 
-For support, questions, or help, visit [/r/uBlockOrigin][Reddit].
+Enter complete URLs on one line, separated by spaces or `|`, then click **Apply changes**. Other `badlists.txt` restrictions remain active. An exception permits an import. It does not subscribe you to additional lists or grant trusted-filter privileges. Managed settings take precedence.
 
-## Installation
+To turn off all exceptions, use `overrideBadlists unset`. Deleting the line restores the default exception. For host-only filtering, also uncheck or remove Vivaldi in **Filter lists** and keep the host list selected. See [settings, policy and rollback](docs/override-badlists.md).
 
-[Required Permissions][Permissions]
+## Test the packages
 
-#### Firefox
+Use a clean profile without sensitive accounts or another active blocker. These builds have broad access to pages and network requests. Check the source commit and compare the downloaded packages with their matching SHA-256 sums.
 
-[Firefox Add-ons][Mozilla]
+- **Firefox and Firefox Developer Edition** — Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select the unsigned XPI. [Temporary installations](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/) end on restart. The test add-on has a separate ID from official uBO.
+- **Chromium variants** — The browser must support unpacked Manifest V2 extensions with blocking web requests. Extract the ZIP, open the extensions manager, enable **Developer mode**, choose **Load unpacked**, and select the extracted `uBlock0.chromium` folder containing `manifest.json`.
+- **Updates** — Update the extension manually. Filter-list updates use uBO’s own updater. To finish testing, remove the extension or discard the test profile.
 
-[Development Builds][Beta]
+Use harmless test cases. Do not visit destinations from a malware list. For a fork-specific report, include the commit, browser version, operating system, list selection and whether it was a fresh start or a restart. Omit personal data and live malware URLs.
 
-uBO [works best][Works Best] on Firefox and is available for desktop and Android versions.
+## Build and verify
 
-#### Chromium
+The [manual Actions workflow](.github/workflows/main.yml) runs the regression suite, uses the separate test identity and creates both packages and checksums. Select **Actions → uBO release → Run workflow** and choose the branch to test.
 
-Chrome Web Store: Removed on 2026-08-31
+To run the offline suite from the repository root, use Node.js 24.
 
-[Microsoft Edge Add-ons][Edge] (Published by [Nicole Rolls][Nicole Rolls] until version 1.62. Ownership transfer at version 1.64.)
+```sh
+UBO_4250_STRESS=1 node --test tests/*.test.mjs
+```
 
-[Opera Add-ons][Opera]
+In PowerShell, set `$env:UBO_4250_STRESS = '1'` first, then run `node --test tests/*.test.mjs`. The [array-growth tests](tests/filter-data-growth.test.mjs) use synthetic rules and exercise cache restoration. The [selection tests](tests/override-badlists.test.mjs) cover upgrades, download failure, managed policy and per-list exceptions. The older verification archive documents the original trie experiments.
 
-uBO should be compatible with any Chromium-based browser.
+## Credits and license
 
-#### Thunderbird
-
-[Thunderbird Add-ons][Thunderbird]
-
-In Thunderbird, uBlock Origin does not affect emails, just feeds.
-
-#### All Programs
-
-Do **NOT** use uBO with any other content blocker. uBO [performs][Performance] as well as or better than most popular blockers. Other blockers can prevent uBO's privacy or anti-blocker-defusing features from working correctly.
-
-[Manual Installation][Manual Installation]
-
-#### Enterprise Deployment
-
-[Deploying uBO][Deployment]
-
-## Release History
-
-[Releases Page][Releases]
-
-## Translations
-
-Help translate uBO via [Crowdin][Crowdin].
-
-## About
-
-[Manifesto][Manifesto]
-
-[Privacy Policy][Privacy Policy]
-
-[GPLv3 License][License]
-
-Free. Open-source. For users by users. No donations sought.
-
-If you ever want to contribute something, think about the people working hard to maintain the filter lists you are using, which are available to use by all for free.
-
-
-<!----------------------------------------------------------------------------->
-
-[Peter Lowe's Blocklist]: https://pgl.yoyo.org/adservers/
-[Malicious Blocklist]: https://gitlab.com/malware-filter/urlhaus-filter#malicious-url-blocklist
-[Performance]: https://www.debugbear.com/blog/chrome-extensions-website-performance#the-impact-of-ad-blocking-on-website-performance
-[EasyPrivacy]: https://easylist.to/#easyprivacy
-[Thunderbird]: https://addons.thunderbird.net/thunderbird/addon/ublock-origin/
-[EasyList]: https://easylist.to/#easylist
-[Mozilla]: https://addons.mozilla.org/addon/ublock-origin/
-[Crowdin]: https://crowdin.com/project/ublock
-[Reddit]: https://www.reddit.com/r/uBlockOrigin/
-[Theft]: https://x.com/LeaVerou/status/518154828166725632
-[Opera]: https://addons.opera.com/extensions/details/ublock/
-[Edge]: https://microsoftedge.microsoft.com/addons/detail/ublock-origin/odfafepnkmbhccpbejgmiehpchacaeak
-[NPM]: https://www.npmjs.com/package/@gorhill/ubo-core
-
-[Manifesto]: MANIFESTO.md
-[License]: LICENSE.txt
-
-[Nicole Rolls]: https://github.com/nicole-ashley
-
-<!---------------------------------[ Internal ]-------------------------------->
-
-[Manual Installation]: https://github.com/gorhill/uBlock/tree/master/dist#install
-[Extended Syntax]: https://github.com/gorhill/uBlock/wiki/Static-filter-syntax#extended-syntax
-[Privacy Policy]: https://github.com/gorhill/uBlock/wiki/Privacy-policy
-[uBO Filters]: https://github.com/uBlockOrigin/uAssets/tree/master/filters
-[Permissions]: https://github.com/gorhill/uBlock/wiki/Permissions
-[Commit Rate]: https://github.com/gorhill/uBlock/commits/master
-[Works Best]: https://github.com/gorhill/uBlock/wiki/uBlock-Origin-works-best-on-Firefox
-[Deployment]: https://github.com/gorhill/uBlock/wiki/Deploying-uBlock-Origin
-[Blocking]: https://github.com/gorhill/uBlock/wiki/Blocking-mode
-[Releases]: https://github.com/gorhill/uBlock/releases
-[Issues]: https://github.com/uBlockOrigin/uBlock-issues/issues
-[Beta]: https://github.com/gorhill/uBlock/blob/master/dist/README.md#for-beta-version
-[Wiki]: https://github.com/gorhill/uBlock/wiki
-
-<!----------------------------------[ Badges ]--------------------------------->
-
-[Badge Localization]: https://d322cqt584bo4o.cloudfront.net/ublock/localized.svg
-[Badge Commits]: https://img.shields.io/github/commit-activity/m/gorhill/ublock?label=Commits
-[Badge Mozilla]: https://img.shields.io/amo/rating/ublock-origin?label=Firefox
-[Badge License]: https://img.shields.io/badge/License-GPLv3-blue.svg
-[Badge Chrome]: https://img.shields.io/chrome-web-store/rating/cjpalhdlnbpafiamejdnhcphjbkeiagm?label=Chrome
-[Badge Edge]: https://img.shields.io/badge/dynamic/json?label=Edge&color=brightgreen&query=%24.averageRating&suffix=%2F%35&url=https%3A%2F%2Fmicrosoftedge.microsoft.com%2Faddons%2Fgetproductdetailsbycrxid%2Fodfafepnkmbhccpbejgmiehpchacaeak
-[Badge Issues]: https://img.shields.io/github/issues/uBlockOrigin/uBlock-issues
-[Badge NPM]: https://img.shields.io/npm/v/@gorhill/ubo-core
+Thanks to Raymond Hill, the [uBO contributors](https://github.com/gorhill/uBlock), [URLhaus](https://urlhaus.abuse.ch/) and the [filter-list maintainers](https://github.com/curbengh/urlhaus-filter). See the [upstream documentation](https://github.com/gorhill/uBlock/wiki), [manifesto](MANIFESTO.md) and [GPLv3 license](LICENSE.txt). Third-party assets retain their respective terms.
