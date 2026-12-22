@@ -187,7 +187,7 @@ const µBlock = {  // jshint ignore:line
     // Read-only
     systemSettings: {
         compiledMagic: 72,  // Increase when compiled format changes
-        selfieMagic: 73,    // Increase when selfie format changes
+        selfieMagic: 74,    // Rebuild snapshots which may contain missing filter links
     },
 
     // https://github.com/uBlockOrigin/uBlock-issues/issues/759#issuecomment-546654501

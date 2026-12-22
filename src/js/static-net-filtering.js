@@ -2368,7 +2368,9 @@ class FilterCollection {
     }
 
     static unshift(idata, iunit) {
-        $filterData[idata+1] = filterSequenceAdd(iunit, $filterData[idata+1]);
+        // Allocation can replace $filterData. Resolve the destination after it.
+        const iseq = filterSequenceAdd(iunit, $filterData[idata+1]);
+        $filterData[idata+1] = iseq;
     }
 
     static shift(idata) {
@@ -2789,8 +2791,10 @@ class FilterBucket extends FilterCollection {
 
     static create() {
         const idata = filterDataAllocLen(4);
+        // The collection may require growing the same backing array.
+        const icollection = FilterCollection.create();
         $filterData[idata+0] = FilterBucket.fid;            // fid
-        $filterData[idata+1] = FilterCollection.create();   // icollection
+        $filterData[idata+1] = icollection;                 // icollection
         $filterData[idata+2] = 0;                           // n
         $filterData[idata+3] = 0;                           // $matchedUnit
         return idata;
@@ -4554,7 +4558,7 @@ const MESSAGE_BIT      = 0b0_1000_0000_0000;
 export class StaticNetFilteringEngine {
     constructor() {
         this.compilerVersion = '10';
-        this.selfieVersion = '11';
+        this.selfieVersion = '12';
         this.MAX_TOKEN_LENGTH = MAX_TOKEN_LENGTH;
         this.optimizeTaskId = undefined;
         // As long as CategoryCount is reasonably low, we will use an array to

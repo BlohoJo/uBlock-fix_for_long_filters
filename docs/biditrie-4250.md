@@ -62,9 +62,16 @@ fourth word is zero at a boundary and positive for a segment.
 The same layout is used for insertion, splitting in both directions,
 iteration, JavaScript matching and optional WebAssembly matching.
 Compaction can no longer shift characters past the end of a full buffer.
-The extension snapshot marker is 73, the network engine version is 11 and
+The extension snapshot marker is 74, the network engine version is 12 and
 the trie version is 3. Old snapshots must be rebuilt. The compiled filter
 format is unchanged. An incompatible Wasm module leaves JavaScript active.
+
+A separate array-growth fix invalidates snapshots made with markers 73
+and 11. When allocation replaces the filter data array, a write started
+before allocation can update the discarded array. The engine now allocates
+each sequence or collection before storing its link in the current array.
+Run `node --test tests/filter-data-growth.test.mjs` to check this behavior
+with synthetic document rules, including a snapshot round trip.
 
 A separate change restores case-insensitive matching for long plain URL
 patterns. Both searches in `FilterPatternPlainLong` use the same normalized
