@@ -41,6 +41,7 @@ import { ubolog, ubologSet } from './console.js';
 import µb, { urlhausVivaldiURL } from './background.js';
 
 import cosmeticFilteringEngine from './cosmetic-filtering.js';
+import { GitHubAliasBuilder } from './github-url-aliases.js';
 import { getTrustedTokens } from './trusted-tokens.js';
 import { hostnameFromURI } from './uri-utils.js';
 import io from './assets.js';
@@ -958,9 +959,10 @@ function updateBadLists(content) {
 // decisions in effect when it was built. An update can change these before
 // the engine reloads, even while the snapshot timer is running.
 let activeListState;
-const listState = ( ) => JSON.stringify(
-    µb.selectedFilterLists.map(key => [ key, badListStatus(key) ])
-);
+const listState = ( ) => JSON.stringify([
+    µb.hiddenSettings.normalizeGitHubURLs,
+    µb.selectedFilterLists.map(key => [ key, badListStatus(key) ]),
+]);
 
 µb.loadFilterLists = async function loadFilterLists() {
     ubolog('loadFilterLists() Start');
@@ -977,6 +979,9 @@ const listState = ( ) => JSON.stringify(
 
     const lists = await this.getAvailableLists();
     const state = listState();
+    const aliases = µb.hiddenSettings.normalizeGitHubURLs === true &&
+        lists[urlhausVivaldiURL]?.off === false
+        ? new GitHubAliasBuilder() : undefined;
     µb.availableFilterLists = lists;
     ubolog(`loadFilterLists() available lists ready at ${elapsed()}`);
     vAPI.storage.set({ 'availableFilterLists': µb.availableFilterLists });
@@ -1015,8 +1020,9 @@ const listState = ( ) => JSON.stringify(
     for ( const assetKey in lists ) {
         if ( Object.hasOwn(lists, assetKey) === false ) { continue; }
         if ( lists[assetKey].off ) { continue; }
+        const builder = assetKey === urlhausVivaldiURL ? aliases : undefined;
         toLoad.push(
-            µb.getCompiledFilterList(assetKey).then(details => {
+            µb.getCompiledFilterList(assetKey, builder).then(details => {
                 applyCompiledFilters(details.assetKey, details.content);
             })
         );
@@ -1038,6 +1044,7 @@ const listState = ( ) => JSON.stringify(
     await Promise.all(toLoad);
     ubolog(`loadFilterLists() All compiled filters in memory at ${elapsed()}`);
 
+    snfeNew.githubAliases = aliases?.finish(snfeNew);
     snfeNew.freeze();
     µb.staticNetFilteringEngine = snfeNew;
     activeListState = state;
@@ -1067,13 +1074,16 @@ const listState = ( ) => JSON.stringify(
 
 /******************************************************************************/
 
-µb.getCompiledFilterList = async function(assetKey) {
+µb.getCompiledFilterList = async function(assetKey, aliasBuilder) {
     const compiledPath = `compiled/${assetKey}`;
 
     // https://github.com/uBlockOrigin/uBlock-issues/issues/1365
     //   Verify that the list version matches that of the current compiled
     //   format.
     if (
+        // Compiled patterns have lost path case. Recompile this one list
+        // from the local asset on a rebuild when aliases are requested.
+        aliasBuilder === undefined &&
         this.compiledFormatChanged === false &&
         badListStatus(assetKey) === undefined
     ) {
@@ -1107,7 +1117,7 @@ const listState = ( ) => JSON.stringify(
     }
 
     const compiledContent = this.compileFilters(rawDetails.content, {
-        assetKey,
+        assetKey, aliasBuilder,
         trustedSource: this.isTrustedList(assetKey),
     });
     io.toCache(compiledPath, compiledContent);
@@ -1202,7 +1212,10 @@ const listState = ( ) => JSON.stringify(
 
         if ( parser.isNetworkFilter() === false ) { continue; }
 
-        if ( compiler.compile(parser, writer) ) { continue; }
+        if ( compiler.compile(parser, writer) ) {
+            details.aliasBuilder?.add(line, writer.last());
+            continue;
+        }
         if ( compiler.error !== undefined ) {
             logger.writeOne({
                 realm: 'message',
@@ -1655,7 +1668,11 @@ const listState = ( ) => JSON.stringify(
                         details.assetKey,
                         details.content
                     );
-                    if ( badListStatus(details.assetKey) === undefined ) {
+                    // The next load compiles Vivaldi with its original
+                    // spelling when building aliases. Avoid compiling twice.
+                    const needsAliases = details.assetKey === urlhausVivaldiURL &&
+                        this.hiddenSettings.normalizeGitHubURLs === true;
+                    if ( badListStatus(details.assetKey) === undefined && !needsAliases ) {
                         io.toCache(`compiled/${details.assetKey}`,
                             this.compileFilters(details.content, {
                                 assetKey: details.assetKey,

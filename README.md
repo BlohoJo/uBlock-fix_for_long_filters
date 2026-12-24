@@ -2,9 +2,9 @@
 
 This independent, AI-assisted fork of [uBlock Origin](https://github.com/gorhill/uBlock) tests large filter lists and per-list exceptions. It uses both URLhaus Lite formats in one extension. The upstream project does not distribute or support these builds.
 
-> **Unsigned test build · 1.77.5.102**
+> **Unsigned test build · 1.77.5.103**
 >
-> The browser extension manager shows `1.77.5.102`. The uBO dashboard displays `1.77.5rc2` using the extension’s version format. This is a fork build based on the earlier 1.77.5rc1 code. Use a separate test profile. For everyday browsing, choose a [supported upstream build](https://github.com/gorhill/uBlock#readme).
+> The browser extension manager shows `1.77.5.103`. The uBO dashboard displays `1.77.5rc3` using the extension’s version format. This is a fork build based on the earlier 1.77.5rc1 code. Use a separate test profile. For everyday browsing, choose a [supported upstream build](https://github.com/gorhill/uBlock#readme).
 
 ## Check your filter lists
 
@@ -25,7 +25,25 @@ https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-vivaldi-online.tx
 
 The two feeds complement each other. Neither scans downloaded files or covers traffic from external tools such as Git. The larger list takes more memory and can slow filter updates and some GitHub navigation checks. For a lighter setup, keep the host list and uncheck Vivaldi.
 
+## Optional GitHub download matching
+
+Enable **Settings → I am an advanced user**, open the gears beside it, edit the following line and click **Apply changes**.
+
+```text
+normalizeGitHubURLs true
+```
+
+The default is `false`. Allow time for the filters to reload. Keep the original Vivaldi Lite subscription above selected and up to date. This option only adds checks for top-level HTTPS GET requests. A matching GitHub download can now show the usual warning with the original URLhaus rule, even if the download uses another supported spelling. Setting the option back to `false` removes the extra check.
+
+The comparison keeps the exact owner, repository, branch (`main` or `master`) and file path. It recognizes GitHub’s raw download route and raw content host, with and without `refs/heads/`. It leaves the requested URL untouched. Release assets, repository pages, tags, commit IDs, encoded paths and other branches get ordinary filtering only. Existing exceptions for the actual request still apply. An exception on one host does not grant access on the other.
+
+See [coverage, tradeoffs and offline tests](docs/github-url-normalization.md). On the December 24 sample, enabling this option cost about 13 MiB of retained memory and 1.8 seconds on a filter rebuild from cached lists. Restoring an existing engine snapshot was much faster.
+
 ## What changed in this build
+
+The compiler now prefers a specific path token over a shared GitHub hostname when indexing literal paths on the two download hosts. This performance change applies in both modes. It keeps existing rules and invalidates older compiled caches once. The fork still selects both URLhaus lists on a new profile.
+
+### Earlier fixes
 
 The [previous test build](https://github.com/BlohoJo/uBlock-fix_for_long_filters/commit/10cd21e5bdc425a9b3901dd1e13c84026dfd61de) could count a filter and then lose the link needed to match it. When an allocation replaced the filter data array, a write could land in the discarded array. The engine now completes the allocation before writing the link. It rebuilds older engine snapshots automatically, so the first load after upgrading can take longer.
 

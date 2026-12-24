@@ -184,7 +184,8 @@ import µb from './background.js';
 
 µb.changeHiddenSettings = function(hs) {
     const mustReloadLists =
-        hs.overrideBadlists !== this.hiddenSettings.overrideBadlists;
+        hs.overrideBadlists !== this.hiddenSettings.overrideBadlists ||
+        hs.normalizeGitHubURLs !== this.hiddenSettings.normalizeGitHubURLs;
     const mustReloadResources =
         hs.userResourcesLocation !== this.hiddenSettings.userResourcesLocation;
     this.hiddenSettings = hs;

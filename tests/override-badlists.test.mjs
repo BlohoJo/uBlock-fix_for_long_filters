@@ -40,7 +40,7 @@ globalThis.vAPI = {
     adminStorage: memoryStorage(),
     defer: { create: () => ({ on: noop, off: noop, offon: noop }) },
     alarms: { create: noop, clear: noop },
-    getURL: path => new URL('../src' + path, import.meta.url).href,
+    getURL: path => new URL('../src/' + path.replace(/^\//, ''), import.meta.url).href,
 };
 globalThis.fetch = async path => new Response(readFileSync(new URL(vAPI.getURL(path))));
 globalThis.testCache = memoryStorage();
@@ -69,6 +69,8 @@ const { FilteringContext } = await import('../src/js/filtering-context.js');
 await import('../src/js/storage.js');
 await import('../src/js/ublock.js');
 await import('../src/js/utils.js');
+const { default: webRequest, shouldStrictBlock } = await import('../src/js/traffic.js');
+const { sessionSwitches } = await import('../src/js/filtering-engines.js');
 hooks.deregister();
 
 const vivaldi = 'https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-vivaldi-online.txt';
@@ -277,11 +279,177 @@ test('A badlists update cannot save the previous engine under the new policy', a
     await io.put('ublock-badlists', badlists);
 });
 
+const raw = 'raw.githubusercontent.com/example/project/main/lib/File.zip';
+const download = 'github.com/example/project/raw/refs/heads/main/lib/File.zip';
+const direct = '||' + raw + '^$document';
+const useAliases = value => µb.changeHiddenSettings({
+    ...µb.hiddenSettings, normalizeGitHubURLs: value,
+});
+
+function navigation(target, method = 'GET', log = false) {
+    const url = 'https://' + target;
+    const fctxt = new FilteringContext().fromDetails({
+        url, originURL: url, type: 'main_frame',
+    }).setTabURL(url).setMethod(method);
+    const result = shouldStrictBlock(fctxt, log);
+    assert.equal(fctxt.url, url);
+    assert.equal(fctxt.type, 'main_frame');
+    return result;
+}
+
+async function aliasProfile(content = direct) {
+    await profile({ selectedFilterLists: [ vivaldi ], importedLists: [ vivaldi ] });
+    await io.put(vivaldi, content);
+    await µb.loadFilterLists();
+    assert.equal(µb.hiddenSettings.normalizeGitHubURLs, false);
+    assert.equal(µb.staticNetFilteringEngine.githubAliases, undefined);
+}
+
+test('GitHub normalization is opt-in, document-only and survives an engine restore', async () => {
+    await aliasProfile();
+    assert.equal(navigation(raw).result, 1);
+    assert.equal(navigation(download).result, 0);
+    await useAliases(true);
+    assert.equal(vAPI.storage.data.hiddenSettings.normalizeGitHubURLs, true);
+    for ( const log of [ false, true ] ) {
+        const r = navigation(download + '?download=1', 'GET', log);
+        assert.equal(r.result, 1);
+        assert.equal(r.logData.raw, direct);
+        assert.equal(navigation(download, 'POST').result, 0);
+        assert.equal(navigation(download.replace('File', 'file')).result, 0);
+        assert.equal(navigation(raw.replace('/main/', '/refs/heads/main/')).result, 1);
+        assert.equal(navigation(raw).result, 1);
+        for ( const type of [ 'script', 'xmlhttprequest', 'sub_frame', 'image' ] ) {
+            const fctxt = new FilteringContext().fromDetails({
+                url: 'https://' + download, originURL: 'https://example.test/', type,
+            }).setMethod('GET');
+            assert.equal(µb.staticNetFilteringEngine.matchRequest(fctxt), 0);
+            assert.equal(shouldStrictBlock(fctxt, false).result, 0);
+            assert.equal(fctxt.type, type);
+        }
+        await µb.selfieManager.create();
+        µb.staticNetFilteringEngine.reset();
+        assert.equal(await µb.selfieManager.load(), true);
+    }
+    µb.hiddenSettings.normalizeGitHubURLs = false;
+    assert.equal(await µb.selfieManager.load(), false);
+    assert.equal(navigation(download).result, 0);
+    µb.hiddenSettings.normalizeGitHubURLs = true;
+    await useAliases(false);
+    assert.equal(µb.staticNetFilteringEngine.githubAliases, undefined);
+    assert.equal(navigation(download).result, 0);
+    assert.equal(navigation(raw).result, 1);
+});
+
+test('Exceptions, disabled filters and excluded lines take precedence over aliases', async () => {
+    await aliasProfile();
+    await useAliases(true);
+    for ( const [ rule, verdict ] of [
+        [ '@@||' + download + '^$document', 2 ],
+        [ '@@||github.com^', 2 ],
+        [ direct + ',badfilter', 0 ],
+    ] ) {
+        µb.inMemoryFilters = [ rule ];
+        µb.inMemoryFiltersCompiled = '';
+        await µb.loadFilterLists();
+        assert.equal(navigation(download).result, verdict, rule);
+    }
+    µb.inMemoryFilters = [];
+    µb.inMemoryFiltersCompiled = '';
+    await io.put(vivaldi, '!#if false\n' + direct + '\n!#endif\n! ' + direct);
+    await µb.loadFilterLists();
+    assert.equal(navigation(download).result, 0);
+    await io.put(vivaldi, direct);
+    await µb.loadFilterLists();
+    assert.equal(navigation(download).result, 1);
+    await µb.changeHiddenSettings({ ...µb.hiddenSettings, overrideBadlists: 'unset' });
+    assert.equal(navigation(download).result, 0);
+    assert.equal(navigation(raw).result, 0);
+});
+
+test('Only the active Vivaldi subscription supplies aliases, even after a list change', async () => {
+    await aliasProfile('||' + download + '^$document');
+    await useAliases(true);
+    assert.equal(navigation(raw).result, 1);
+    assert.equal(navigation(raw).logData.raw, '||' + download + '^$document');
+    µb.inMemoryFilters = [ direct ];
+    µb.inMemoryFiltersCompiled = '';
+    await µb.saveSelectedFilterLists([]);
+    await µb.loadFilterLists();
+    assert.equal(navigation(raw).result, 1);
+    assert.equal(navigation(download).result, 0);
+    assert.equal(µb.staticNetFilteringEngine.githubAliases, undefined);
+    µb.inMemoryFilters = [];
+    µb.inMemoryFiltersCompiled = '';
+    await io.put(vivaldi, sources.get(vivaldi));
+});
+
+test('GitHub lookups retain ordinary wildcard, all-type and exception behavior', async () => {
+    const rule = '||' + raw + '^$all';
+    await aliasProfile([
+        rule, '@@||' + raw + '^$script,domain=allowed.test',
+        '||github.com/*/wild/f*.txt^$document',
+    ].join('\n'));
+    await useAliases(true);
+    assert.equal(µb.staticNetFilteringEngine.githubAliases, undefined);
+    assert.equal(navigation(download).result, 0);
+    assert.equal(navigation(raw).result, 1);
+    assert.equal(navigation('github.com/sample/wild/file.txt').result, 1);
+    assert.equal(navigation('github.com/sample/wild/file.log').result, 0);
+    for ( const [ originURL, expected ] of [
+        [ 'https://allowed.test/', 2 ], [ 'https://another.test/', 1 ],
+    ] ) {
+        const c = new FilteringContext().fromDetails({
+            url: 'https://' + raw, originURL, type: 'script',
+        });
+        assert.equal(µb.staticNetFilteringEngine.matchRequest(c), expected);
+    }
+});
+
+test('A browser GET shows the original rule, with trusted sites and bypasses respected', async () => {
+    await aliasProfile();
+    await useAliases(true);
+    const url = 'https://' + download + '?download=1';
+    const details = { url, tabUrl: url, tabId: 1, frameId: 0, type: 'main_frame', method: 'GET' };
+    const originalBind = µb.bindTabToPageStore;
+    const originalTabs = vAPI.tabs;
+    µb.bindTabToPageStore = () => undefined;
+    const warnings = [];
+    vAPI.tabs = { replace: (id, target) => warnings.push([ id, new URL(target) ]) };
+    try {
+        assert.deepEqual(webRequest.onBeforeRequest(details), { cancel: true });
+        const [ [ tabId, target ] ] = warnings;
+        assert.equal(tabId, details.tabId);
+        assert.ok(target.pathname.endsWith('/document-blocked.html'));
+        const message = JSON.parse(target.searchParams.get('details'));
+        assert.equal(message.url, url);
+        assert.equal(message.hn, 'github.com');
+        assert.equal(message.fs, direct);
+        assert.match(message.reason, /GitHub/);
+        µb.trustedSites.toggle(url, 'page', true);
+        assert.equal(webRequest.onBeforeRequest(details), undefined);
+        µb.trustedSites.toggle(url, 'page', false);
+        sessionSwitches.toggleOneZ('no-strict-blocking', 'github.com', true);
+        assert.equal(webRequest.onBeforeRequest(details), undefined);
+        sessionSwitches.reset();
+        assert.deepEqual(webRequest.onBeforeRequest(details), { cancel: true });
+        webRequest.strictBlockBypass('github.com');
+        assert.equal(webRequest.onBeforeRequest(details), undefined);
+        assert.equal(warnings.length, 2);
+    } finally {
+        sessionSwitches.reset();
+        µb.trustedSites.toggle(url, 'page', false);
+        µb.bindTabToPageStore = originalBind;
+        vAPI.tabs = originalTabs;
+    }
+});
+
 test('Managed opt-out wins over a saved exception and keeps the stock default', async () => {
     await profile({ hiddenSettings: { overrideBadlists: vivaldi } }, {
-        advancedSettings: [ [ 'overrideBadlists', 'unset' ] ],
+        advancedSettings: [ [ 'overrideBadlists', 'unset' ], [ 'normalizeGitHubURLs', 'false' ] ],
     });
     assert.equal(µb.hiddenSettings.overrideBadlists, 'unset');
+    assert.equal(µb.hiddenSettingsFromString('normalizeGitHubURLs true').normalizeGitHubURLs, false);
     assert.equal(µb.hiddenSettingsFromString('overrideBadlists ' + vivaldi).overrideBadlists, 'unset');
     assert.ok(µb.selectedFilterLists.includes('urlhaus-1'));
     assert.deepEqual(µb.userSettings.importedLists, []);

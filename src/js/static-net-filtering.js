@@ -4154,6 +4154,13 @@ export class FilterCompiler {
 
     // Note: a one-char token is better than a documented bad token.
     extractTokenFromPattern(pattern) {
+        // Large GitHub lists would otherwise put hundreds of thousands of
+        // unrelated paths into the same host bucket. Prefer a token from
+        // the literal path and keep the hostname as a fallback.
+        const hostEnd = (this.anchor & 0b100) !== 0 && (
+            pattern.startsWith('raw.githubusercontent.com/') ||
+            pattern.startsWith('github.com/')
+        ) && pattern.includes('*') === false ? pattern.indexOf('/') : 0;
         this.reTokens.lastIndex = 0;
         let bestMatch = null;
         let bestBadness = 0x7FFFFFFF;
@@ -4161,7 +4168,8 @@ export class FilterCompiler {
             const match = this.reTokens.exec(pattern);
             if ( match === null ) { break; }
             const token = match[0];
-            const badness = token.length > 1 ? this.badTokens.get(token) || 0 : 1;
+            const badness = match.index < hostEnd ? 0x40000000 :
+                token.length > 1 ? this.badTokens.get(token) || 0 : 1;
             if ( badness >= bestBadness ) { continue; }
             if ( match.index > 0 ) {
                 const c = pattern.charCodeAt(match.index - 1);
@@ -4557,8 +4565,8 @@ const MESSAGE_BIT      = 0b0_1000_0000_0000;
 
 export class StaticNetFilteringEngine {
     constructor() {
-        this.compilerVersion = '10';
-        this.selfieVersion = '12';
+        this.compilerVersion = '11';
+        this.selfieVersion = '13';
         this.MAX_TOKEN_LENGTH = MAX_TOKEN_LENGTH;
         this.optimizeTaskId = undefined;
         // As long as CategoryCount is reasonably low, we will use an array to
@@ -4596,6 +4604,7 @@ export class StaticNetFilteringEngine {
         this.discardedCount = 0;
         this.goodFilters.clear();
         this.badFilters.clear();
+        this.githubAliases = undefined;
         this.requestHeaderHostnames.clear();
         this.unitsToOptimize.length = 0;
         this.bitsToBucket.clear();
@@ -4800,6 +4809,7 @@ export class StaticNetFilteringEngine {
             filterRefs: this.filterRefs.slice(),
             patterns: this.patterns,
             requestHeaderHostnames: this.requestHeaderHostnames,
+            githubAliases: this.githubAliases,
         };
     }
 
@@ -4822,6 +4832,21 @@ export class StaticNetFilteringEngine {
             this.bidiTrie.fromSelfie(selfie.bidiTrie),
         ]);
         if ( results.some(v => v !== true) ) { return false; }
+        if ( selfie.githubAliases !== undefined ) {
+            if ( selfie.githubAliases === null ) { return false; }
+            const { keys, offsets } = selfie.githubAliases;
+            if ( typeof keys !== 'string' || offsets instanceof Uint32Array === false ||
+                offsets[0] !== 0 || offsets[offsets.length - 1] !== keys.length ) {
+                return false;
+            }
+            for ( let i = 1; i < offsets.length; i++ ) {
+                const end = offsets[i];
+                if ( end <= offsets[i-1] || end > keys.length ) { return false; }
+                const code = keys.charCodeAt(end - 1);
+                if ( code < 33 || code > 36 ) { return false; }
+            }
+            this.githubAliases = selfie.githubAliases;
+        }
         this.filterData = $filterData = selfie.filterData;
         this.filterDataWritePtr = selfie.filterData.length;
         this.filterRefs = $filterRefs = selfie.filterRefs;

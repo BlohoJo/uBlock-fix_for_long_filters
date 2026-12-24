@@ -35,6 +35,7 @@ import htmlFilteringEngine from './html-filtering.js';
 import httpheaderFilteringEngine from './httpheader-filtering.js';
 import { isNetworkURI } from './uri-utils.js';
 import logger from './logger.js';
+import { matchGitHubAlias } from './github-url-aliases.js';
 import { onBroadcast } from './broadcast.js';
 import textEncode from './text-encode.js';
 import µb from './background.js';
@@ -271,7 +272,7 @@ function onBeforeRootFrameRequest(fctxt) {
 //         |   2    |   rg   |   rg   |   rs   |   rs   |
 // --------+--------+--------+--------+--------+--------+
 
-function shouldStrictBlock(fctxt, loggerEnabled) {
+export function shouldStrictBlock(fctxt, loggerEnabled) {
     const snfe = µb.staticNetFilteringEngine;
 
     // Explicit filtering: `document` option
@@ -296,9 +297,10 @@ function shouldStrictBlock(fctxt, loggerEnabled) {
     }
 
     // Implicit filtering: no `document` option
+    const requestType = fctxt.type;
     fctxt.type = 'no_type';
     let rg = snfe.matchRequest(fctxt, 0b0011);
-    fctxt.type = 'main_frame';
+    fctxt.type = requestType;
     const ig = rg === 1 && snfe.isBlockImportant();
     let ldg;
     if ( rg !== 0 || loggerEnabled ) {
@@ -317,6 +319,23 @@ function shouldStrictBlock(fctxt, loggerEnabled) {
     //         |   1i   |   x    |   x    |   -    |   x    |
     //         |   2    |   x    |   x    |   -    |   rs   |
     // --------+--------+--------+--------+--------+--------+
+    // Preserve all decisions and exceptions for the actual navigation.
+    if (
+        rs === 0 && rg === 0 && snfe.githubAliases !== undefined &&
+        µb.hiddenSettings.normalizeGitHubURLs === true &&
+        fctxt.type === 'main_frame' && fctxt.method === fc.METHOD_GET &&
+        (fctxt.getHostname() === 'github.com' ||
+            fctxt.getHostname() === 'raw.githubusercontent.com')
+    ) {
+        const raw = matchGitHubAlias(snfe.githubAliases, fctxt.url);
+        if ( raw !== undefined ) {
+            return { result: 1, logData: {
+                source: 'static', result: 1, raw,
+                reason: 'GitHub URL normalization (URLhaus Vivaldi)',
+                regex: '^https://[^?#]+',
+            } };
+        }
+    }
     if ( rs === 0 || rg === 1 && ig || rg === 2 && rs !== 2 ) {
         return { result: rg, logData: ldg };
     }

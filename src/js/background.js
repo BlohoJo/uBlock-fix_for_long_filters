@@ -81,6 +81,7 @@ const hiddenSettingsDefault = {
     manualUpdateAssetFetchPeriod: 500,
     modifyWebextFlavor: 'unset',
     noScriptingCSP: 'script-src http: https:',
+    normalizeGitHubURLs: false,
     overrideBadlists: urlhausVivaldiURL,
     popupFontSize: 'unset',
     popupPanelDisabledSections: 0,
@@ -186,8 +187,8 @@ const µBlock = {  // jshint ignore:line
 
     // Read-only
     systemSettings: {
-        compiledMagic: 72,  // Increase when compiled format changes
-        selfieMagic: 74,    // Rebuild snapshots which may contain missing filter links
+        compiledMagic: 73,  // Increase when compiled format changes
+        selfieMagic: 75,    // Rebuild with GitHub path tokens
     },
 
     // https://github.com/uBlockOrigin/uBlock-issues/issues/759#issuecomment-546654501
